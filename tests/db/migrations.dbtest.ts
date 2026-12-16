@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, json, type TestDb } from "./harness";
@@ -52,5 +52,79 @@ describe("migrations on a fresh database", () => {
   it("quote json safely", async () => {
     const value = { text: "O'Neil \\ $$ \"x\" ₹", n: 12050 };
     expect(await db.admin(`select ${json(value)} as v`)).toEqual([{ v: value }]);
+  });
+});
+
+describe("stage 1 go-live", () => {
+  const STAGE_1 = "20261216";
+  const preflight = () => readFileSync(path.resolve(__dirname, "../../supabase/checks/stage1-preflight.sql"), "utf8");
+  const report = async (target: TestDb) => {
+    // A read-only transaction fails on any write.
+    await target.admin(`begin read only;\n${preflight()}\ncommit;`);
+    const query = preflight().replace(/^--.*$/gm, "").trim().replace(/;$/, "");
+    const rows = await target.admin<{ section: string; item: string; detail: string }>(query);
+    return rows.map((r) => `${r.section} | ${r.item} | ${r.detail}`);
+  };
+
+  it("check reads a fresh database", async () => {
+    const fresh = await createTestDb();
+    try {
+      expect(await report(fresh)).toEqual([
+        "1 database | unique index on repeated rows | present",
+        "1 database | check on linked tables | present",
+        "1 database | commit function | p_batch_id uuid, p_ids uuid[], p_salary_choices jsonb",
+        "2 rows | monthly_salary | 0",
+        "2 rows | additional_credit_entries | 0",
+        "2 rows | expense_entries | 0",
+        "2 rows | investment_entries | 0",
+        "2 rows | import_batches | 0",
+        "2 rows | imported_transactions | 0",
+        "3 saved under another month | none | ",
+        "4 closed months | none | ",
+      ]);
+    } finally {
+      await fresh.drop();
+    }
+  });
+
+  it("check reads the old database, and the migrations apply over its data", async () => {
+    const old = await createTestDb({ migrationsBefore: STAGE_1 });
+    try {
+      const user = await old.createUser();
+      const batch = "00000000-0000-4000-8000-000000000001";
+      await old.exec(
+        user,
+        `insert into public.import_batches (id, user_id, source_provider, status, month)
+         values ('${batch}', '${user}', 'hdfc_xls', 'reviewing', '2026-12-01');
+         insert into public.imported_transactions
+           (batch_id, user_id, upstream_txn_id, txn_date, amount_paise, direction, resolution_type, review_status, dedup_key)
+         values ('${batch}', '${user}', gen_random_uuid()::text, '2026-11-30', 45050, 'debit', 'expense', 'pending', 'old-1'),
+                ('${batch}', '${user}', gen_random_uuid()::text, '2026-12-01', 20000, 'debit', 'expense', 'pending', 'old-2');
+         insert into public.month_locks (user_id, month) values ('${user}', '2026-10-01')`,
+      );
+      // The function that is live today files both rows under the month picked at upload.
+      await old.exec(
+        user,
+        `select public.commit_statement_import_batch('${user}', '${batch}', '2026-12-01',
+           (select array_agg(id) from public.imported_transactions))`,
+      );
+
+      const before = await report(old);
+      expect(before).toContain(
+        "1 database | commit function | p_user_id uuid, p_batch_id uuid, p_batch_month date, p_ids uuid[]",
+      );
+      expect(before).toContain("2 rows | expense_entries | 2");
+      expect(before.filter((r) => /^[34]/.test(r))).toEqual([
+        "3 saved under another month | 2026-11-30 | 450.50 in expense_entries, saved under 2026-12",
+        "4 closed months | 2026-10 | ",
+      ]);
+
+      await old.migrateFrom(STAGE_1);
+      const after = await report(old);
+      expect(after).toContain("1 database | commit function | p_batch_id uuid, p_ids uuid[], p_salary_choices jsonb");
+      expect(after.filter((r) => /^[234]/.test(r))).toEqual(before.filter((r) => /^[234]/.test(r)));
+    } finally {
+      await old.drop();
+    }
   });
 });

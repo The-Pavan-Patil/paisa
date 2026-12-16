@@ -1,6 +1,10 @@
 import { execFile } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 
 export const TEMPLATE_DB = "paisa_template";
+
+const MIGRATIONS = path.resolve(__dirname, "../../supabase/migrations");
 
 /**
  * A minimal environment: nothing like PGHOST or PGSERVICE from the developer's shell can point these
@@ -23,4 +27,25 @@ export function runSql(socketDir: string, database: string, sql: string): Promis
     });
     child.stdin?.end(sql);
   });
+}
+
+/** Applies migrations in filename order: the stub and every one, or only those `from` or `before` a name. */
+export async function applyMigrations(
+  socketDir: string,
+  database: string,
+  range: { from?: string; before?: string } = {},
+): Promise<void> {
+  if (!range.from) {
+    await runSql(socketDir, database, readFileSync(path.join(__dirname, "supabase-stub.sql"), "utf8"));
+  }
+  const files = readdirSync(MIGRATIONS).filter(
+    (f) => f.endsWith(".sql") && (!range.from || f >= range.from) && (!range.before || f < range.before),
+  );
+  for (const file of files.sort()) {
+    try {
+      await runSql(socketDir, database, readFileSync(path.join(MIGRATIONS, file), "utf8"));
+    } catch (e) {
+      throw new Error(`Migration ${file} does not apply: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
 }

@@ -2,4 +2,15 @@
 
 | Bug ID | Summary | Reproduction | Root cause | Fix PR/commit | Tests added | Status | Regression notes |
 |--------|---------|--------------|------------|---------------|-------------|--------|------------------|
-| — | — | — | — | — | — | — | — |
+| B01 | First transaction dropped | Upload a file with no separator row under the header | The parser always skipped the row after the header | d05beb5 | `hdfc-xls.test.ts`: keeps the first transaction when there is no separator row | Fixed | — |
+| B02 | Refund dropped | Upload a file with a negative withdrawal | Only positive amounts were read | d05beb5 | `hdfc-xls.test.ts`: reads a negative withdrawal as a credit | Fixed | A negative deposit is read as a debit |
+| B03 | Incomplete file not noticed | Upload a file with a row missing | The bank's summary and date range were not read | d05beb5 | `statementCheck.test.ts`: reports the difference when a row is missing | Fixed | — |
+| B04 | Old row looks new in a second export | Upload the same period twice, with the payee masked once | The row key used the bank's text | 27e60eb, ce9da77 | `stage-statement.dbtest.ts`: recognises rows whose text the bank masked the second time | Fixed | — |
+| B05 | Overlapping upload fails | Upload 1 to 16 Dec, then 1 to 31 Dec | Repeated rows were inserted again and hit the unique index | ce9da77, 386b202 | `stage-statement.dbtest.ts`: adds only the new rows when the first … rows were uploaded before | Fixed | — |
+| B06 | Imported row in the wrong month | Upload a file with a 31 Oct row and pick November | Every row took the month picked at upload | bdd70cb | `save-import.dbtest.ts`: files every row under the month of its own date | Fixed | Old entries are not moved. `supabase/checks/stage1-preflight.sql` lists them |
+| B07 | Salary counted twice | Set salary by hand, then import the salary row | A salary row became extra credit when salary was set | bdd70cb | `save-import.dbtest.ts`: confirms a salary already set to the same amount | Fixed | — |
+| B08 | Rest of an upload cannot be saved | Save some rows of an upload, then open it again | Any save marked the upload committed | bdd70cb, 763cc37 | `save-import.dbtest.ts`: keeps the upload open until every row is saved or left out | Fixed | — |
+| B09 | Save can finish without its status or audit event | Lose the connection after the ledger rows are written | Three separate writes | bdd70cb | `save-import.dbtest.ts`: writes nothing when the same save arrives again | Fixed | One transaction now |
+| B10 | Undo can leave entries behind | A delete fails part way through an undo | Rows were deleted one at a time and errors ignored | 49e9f58 | `undo-import.dbtest.ts`: takes back everything a part-saved upload wrote | Fixed | One transaction now |
+| B11 | Closed month can be changed | Close a month, then add, edit or import an entry in it | Nothing read `month_locks` on write | 88a35bb | `closed-months.dbtest.ts`: refuse insert, update and delete on each table | Fixed | — |
+| B12 | Row marked saved with no ledger entry | PATCH a waiting row with `review_status` set to `imported` | The route accepted the status from the client | 763cc37 | `batches/[batchId]/route.test.ts`: never lets the client mark a row as saved | Fixed | Not reachable from the app's own screens |

@@ -29,8 +29,10 @@ log entry.
 - Never merge distinct ledger concepts (salary, credit, expense, investment,
   carry-forward, staged import) into one table.
 - **Imported transactions are staging.** They do not affect ledgers until an
-  explicit commit. The atomic commit RPC is `commit_statement_import_batch`;
-  do not work around it.
+  explicit commit. The atomic commit RPC is
+  `commit_statement_import_batch(p_batch_id, p_ids, p_salary_choices)`; do not
+  work around it. Upload, undo and delete are RPCs too: `stage_statement_import`,
+  `undo_statement_import_batch`, `delete_statement_import_batch`.
 - Every destructive action writes an `audit_events` row.
 - Every user-owned table has RLS — do not bypass with client-side filtering.
 - No `any` in TypeScript without an inline `// reason: ...` comment.
@@ -58,10 +60,17 @@ remaining_balance = salary + additional_credits + carry_forward_in
 ```
 
 - Closing the same month twice must not duplicate carry-forward.
-- Reopening a month must show the impact preview before recomputing.
-- Imported rows never become ledger rows except through the commit RPC.
+- A closed month cannot be changed. A trigger on the ledger tables refuses it with
+  `month_closed:YYYY-MM`; read it with `lib/domain/monthLock.ts`.
+- Reopening a month must show the impact preview first, and also reopens every
+  later closed month.
+- Imported rows never become ledger rows except through the commit RPC. Each goes
+  to the month of its own date.
+- A salary row confirms a salary that is already set. It never adds to it.
 - `(user_id, dedup_key) where dedup_key is not null` is unique — see
-  migration `20260528130000_dedup_unique_and_commit_rpc.sql`.
+  migration `20260528130000_dedup_unique_and_commit_rpc.sql`. The key comes from
+  `lib/domain/statementRowKey.ts`: date, amount, direction, bank reference and
+  position among identical rows. Never the bank's text, which changes between exports.
 
 ## Distinct concepts — do not collapse
 
@@ -72,8 +81,8 @@ expenses · investments · staged imports · month locks · audit events.
 
 1. Read the relevant PRD section and any related `notes/decision-log.md` entry.
 2. Make the smallest correct edit.
-3. Run `npx tsc --noEmit`, `npx vitest run`, and exercise the dev server for UI
-   work.
+3. Run `npx tsc --noEmit`, `npx vitest run`, `npm run test:db` for anything that
+   touches SQL, and exercise the dev server for UI work.
 4. Update `notes/decision-log.md` if the change is product-visible.
 5. Add a regression test for any bug fix.
 
@@ -83,6 +92,11 @@ expenses · investments · staged imports · month locks · audit events.
 - Pure helpers: test directly.
 - Server actions: mock `@/lib/supabase/server` and `next/cache` via `vi.hoisted`.
   See `app/actions/ledger.test.ts` for the pattern.
+- Database tests: `npm run test:db` runs `tests/db/*.dbtest.ts` against a throwaway
+  local Postgres (15 or newer on your PATH) with every migration applied. It never
+  connects to Supabase.
+- Real statements: `PAISA_STATEMENTS="<file>:<file>" npx vitest run tests/local`.
+  They hold personal data. Never commit one, or any name, reference or file name from one.
 - Component tests need jsdom + RTL, which are **not installed** — flagged in
   AUDIT.md H5 as a follow-up.
 
@@ -94,11 +108,9 @@ expenses · investments · staged imports · month locks · audit events.
   contract — anything new that writes multiple ledger rows should follow the
   same atomic pattern.
 - Treating `linked_table` as free-text. It has a check constraint
-  (`20260528150000_*_m_section.sql`); only the four ledger tables in
-  `lib/domain/statementImportUndo.ts:LEDGER_TABLES` are valid.
+  (`20260528160000_audit_followups.sql`); only the four ledger tables are valid.
 - Application-layer dedup as the primary guarantee. The DB unique index is the
-  hard guarantee; the app pre-check is only there to mark `review_status='duplicate'`
-  cleanly on the second upload.
+  hard guarantee; `stage_statement_import` skips repeated rows before they reach it.
 
 ## Open questions / known deferrals
 
@@ -106,8 +118,6 @@ See AUDIT.md acceptance checklist and the deferred items list. The big ones:
 
 - Component-level tests need jsdom + `@testing-library/react` + `msw`.
 - Sentry / pino wiring in `instrumentation.ts`.
-- Salary-reroute UX is currently a `confirm()` prompt — could become a proper modal.
-- A real integration test for the commit RPC needs a Supabase test DB or pgtap.
 
 ## Final principle
 

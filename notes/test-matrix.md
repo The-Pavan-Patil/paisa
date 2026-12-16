@@ -3,9 +3,14 @@
 | Feature | Unit | Integration | E2E | RLS | Status |
 |---------|------|-------------|-----|-----|--------|
 | Month summary / savings rate | Yes | — | — | — | Done |
-| Month close / reopen idempotency | Yes | — | — | — | Done |
-| Import resolve / undo | Yes | Partial (logic) | — | Manual | Done |
+| Month close / reopen | Yes | Yes (Postgres) | — | Yes (Postgres) | Done |
+| Statement parsing, completeness check, row identity | Yes | Owner's real files (`PAISA_STATEMENTS`, local only) | — | — | Done |
+| Upload, part saves, salary, undo, delete | Yes | Yes (Postgres) | — | Yes (Postgres) | Done |
+| Review sheet and history table | Rules only | — | — | — | Needs jsdom or Playwright |
+| Migrations over old data, go-live check | — | Yes (Postgres) | — | — | Done |
 | Reconciliation score | Yes | — | — | — | Done |
 | CSV export | Yes | — | — | — | Done |
 | Notifications | Yes | — | — | — | Done |
 | API auth guards | — | Yes (Vitest) | — | — | Done |
+
+"Postgres" means `npm run test:db`: a throwaway local server with every migration applied.

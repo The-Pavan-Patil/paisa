@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TestProject } from "vitest/node";
-import { pgEnv, runSql, TEMPLATE_DB } from "./psql";
+import { applyMigrations, pgEnv, runSql, TEMPLATE_DB } from "./psql";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -12,7 +12,6 @@ declare module "vitest" {
 }
 
 const MIN_VERSION = 15;
-const MIGRATIONS = path.resolve(__dirname, "../../supabase/migrations");
 
 function assertPostgres(): void {
   let version: string;
@@ -63,14 +62,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
     }
 
     await runSql(dir, "postgres", `create database ${TEMPLATE_DB}`);
-    await runSql(dir, TEMPLATE_DB, readFileSync(path.join(__dirname, "supabase-stub.sql"), "utf8"));
-    for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
-      try {
-        await runSql(dir, TEMPLATE_DB, readFileSync(path.join(MIGRATIONS, file), "utf8"));
-      } catch (e) {
-        throw new Error(`Migration ${file} does not apply: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
+    await applyMigrations(dir, TEMPLATE_DB);
   } catch (e) {
     teardown();
     throw e;

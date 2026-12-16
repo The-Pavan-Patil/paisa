@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { inject } from "vitest";
-import { runSql, TEMPLATE_DB } from "./psql";
+import { applyMigrations, runSql, TEMPLATE_DB } from "./psql";
 
 export interface TestDb {
   /** Inserts into auth.users; the trigger creates the profile and categories. */
@@ -11,6 +11,8 @@ export interface TestDb {
   exec(userId: string, sql: string): Promise<void>;
   /** As superuser, past RLS. Returns the rows of a query, or nothing for a write. */
   admin<T>(sql: string): Promise<T[]>;
+  /** Applies the migrations left out by `migrationsBefore`. */
+  migrateFrom(name: string): Promise<void>;
   drop(): Promise<void>;
 }
 
@@ -19,11 +21,16 @@ export const json = (v: unknown): string => `'${JSON.stringify(v).replace(/'/g, 
 
 const asRows = (sql: string) => `select coalesce(json_agg(t), '[]') from (${sql}) t;`;
 
-/** A fresh database with every migration applied, in filename order. */
-export async function createTestDb(): Promise<TestDb> {
+/** A fresh database with every migration applied, or only those that sort before `migrationsBefore`. */
+export async function createTestDb(opts: { migrationsBefore?: string } = {}): Promise<TestDb> {
   const socketDir = inject("pgSocketDir");
   const name = `t_${randomUUID().replace(/-/g, "")}`;
-  await runSql(socketDir, "postgres", `create database ${name} template ${TEMPLATE_DB}`);
+  if (opts.migrationsBefore) {
+    await runSql(socketDir, "postgres", `create database ${name}`);
+    await applyMigrations(socketDir, name, { before: opts.migrationsBefore });
+  } else {
+    await runSql(socketDir, "postgres", `create database ${name} template ${TEMPLATE_DB}`);
+  }
 
   const run = (sql: string) => runSql(socketDir, name, sql);
   const asUser = (userId: string, sql: string) =>
@@ -48,6 +55,7 @@ export async function createTestDb(): Promise<TestDb> {
       }
       return JSON.parse(await run(asRows(sql))) as T[];
     },
+    migrateFrom: (from) => applyMigrations(socketDir, name, { from }),
     async drop() {
       await runSql(socketDir, "postgres", `drop database if exists ${name} with (force)`);
     },
