@@ -17,7 +17,6 @@ import {
   submitCloseMonthForm,
   submitCreditForm,
   submitExpenseForm,
-  submitInvestmentForm,
   submitSalaryForm,
 } from "@/app/actions/ledger";
 
@@ -139,45 +138,12 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         </TabsList>
 
         <TabsContent value="investments" className="space-y-3">
-          {closed ? null : (
-            <LedgerForm action={submitInvestmentForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-              <input type="hidden" name="month" value={month} />
-              <div className="grid gap-2 md:grid-cols-2">
-                <div className="space-y-1">
-                  <Label>Amount (INR)</Label>
-                  <Input name="rupees" type="number" step="0.01" required />
-                </div>
-                <div className="space-y-1">
-                  <Label>Kind</Label>
-                  <select
-                    name="kind"
-                    className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm"
-                    defaultValue="mutual_fund"
-                  >
-                    <option value="mutual_fund">Mutual fund</option>
-                    <option value="gold">Gold</option>
-                    <option value="fd">FD</option>
-                    <option value="stock">Stock</option>
-                    <option value="ppf">PPF</option>
-                    <option value="nps">NPS</option>
-                    <option value="cash_carry_forward">Cash carry-forward</option>
-                    <option value="other">Other</option>
-                  </select>
-                </div>
-                <div className="space-y-1 md:col-span-2">
-                  <Label>Account / source</Label>
-                  <Input name="account" placeholder="Zerodha, Groww, bank…" required />
-                </div>
-                <div className="space-y-1 md:col-span-2">
-                  <Label>Scheme code (optional)</Label>
-                  <Input name="scheme" placeholder="mfapi.in scheme code" />
-                </div>
-              </div>
-              <SubmitButton size="sm" pendingLabel="Adding…">
-                Add investment
-              </SubmitButton>
-            </LedgerForm>
-          )}
+          <p className="text-xs text-zinc-600">
+            Investments come from your bank statement.{" "}
+            <Link className="underline" href="/imports">
+              Go to Imports
+            </Link>
+          </p>
 
           <Table>
             <TableHeader>

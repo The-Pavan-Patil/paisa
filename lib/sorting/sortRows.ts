@@ -1,5 +1,5 @@
 import { formatPaise } from "@/lib/money";
-import { formatMonthLabel } from "@/lib/month";
+import { formatDay, formatMonthLabel } from "@/lib/month";
 import type { ImportResolutionType } from "@/types/database";
 import { normalizeText, readPayee } from "./payee";
 import { matchSips, type Sip, type SipMatch } from "./sip";
@@ -56,8 +56,6 @@ const PENDING: Sorted = { type: "pending", category: null, holdingId: null, sure
 
 const monthOf = (row: SortableRow) => row.date.slice(0, 7);
 const days = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
-const dayText = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** Types from before statement imports had their own. */
 function currentType(type: ImportResolutionType): Sorted["type"] {
@@ -161,7 +159,7 @@ export function sortRows(rows: SortableRow[], ctx: SortContext): Map<string, Sor
   }
 
   for (const [id, date] of findReversals(left())) {
-    result.set(id, { ...PENDING, type: "ignore", sure: true, reason: `Reversed on ${dayText(date)}` });
+    result.set(id, { ...PENDING, type: "ignore", sure: true, reason: `Reversed on ${formatDay(date)}` });
   }
 
   for (const [id, salary] of sortSalaries(left().filter((r) => looksLikeSalary(r, ctx)), ctx)) {

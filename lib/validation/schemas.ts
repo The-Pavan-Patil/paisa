@@ -25,17 +25,6 @@ const rupeesSchema = z
 
 const shortTextSchema = z.string().trim().min(1).max(500);
 
-export const investmentKindSchema = z.enum([
-  "mutual_fund",
-  "gold",
-  "fd",
-  "stock",
-  "ppf",
-  "nps",
-  "cash_carry_forward",
-  "other",
-]);
-
 export const upsertSalaryInputSchema = z.object({
   month: monthKeySchema,
   rupees: rupeesSchema,
@@ -52,12 +41,4 @@ export const addExpenseInputSchema = z.object({
   rupees: rupeesSchema,
   merchant: shortTextSchema,
   categoryId: z.string().uuid("Invalid category"),
-});
-
-export const addInvestmentInputSchema = z.object({
-  month: monthKeySchema,
-  rupees: rupeesSchema,
-  kind: investmentKindSchema,
-  accountSource: shortTextSchema,
-  schemeCode: z.string().trim().min(1).max(100).optional(),
 });

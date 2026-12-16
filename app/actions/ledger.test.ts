@@ -28,11 +28,9 @@ vi.mock("@/lib/domain/month", () => ({ closeMonth: stubs.closeMonth }));
 import {
   addCredit,
   addExpense,
-  addInvestment,
   submitCloseMonthForm,
   submitCreditForm,
   submitExpenseForm,
-  submitInvestmentForm,
   submitSalaryForm,
   upsertSalary,
 } from "./ledger";
@@ -98,20 +96,6 @@ describe("ledger server actions: input validation (audit H4 + H5)", () => {
       expect(stubs.from).toHaveBeenCalledWith("expense_entries");
     });
   });
-
-  describe("addInvestment", () => {
-    it("rejects an unknown kind", async () => {
-      await expect(
-        addInvestment("2026-05", 5000, "crypto" as never, "Coinbase"),
-      ).rejects.toThrow();
-      expect(stubs.from).not.toHaveBeenCalled();
-    });
-
-    it("accepts a known kind", async () => {
-      await addInvestment("2026-05", 5000, "mutual_fund", "Parag Parikh Flexi Cap");
-      expect(stubs.from).toHaveBeenCalledWith("investment_entries");
-    });
-  });
 });
 
 describe("ledger server actions: database errors", () => {
@@ -119,7 +103,6 @@ describe("ledger server actions: database errors", () => {
     ["upsertSalary", () => upsertSalary("2026-10", 50000), "upsert"],
     ["addCredit", () => addCredit("2026-10", 1000, "Refund"), "insert"],
     ["addExpense", () => addExpense("2026-10", 200, "Coffee", "00000000-0000-0000-0000-000000000001"), "insert"],
-    ["addInvestment", () => addInvestment("2026-10", 5000, "mutual_fund", "Example Fund"), "insert"],
   ];
 
   for (const [name, write, method] of writes) {
@@ -149,7 +132,6 @@ describe("ledger forms", () => {
     ["salary", submitSalaryForm, {}, "upsert"],
     ["credit", submitCreditForm, { description: "Refund" }, "insert"],
     ["expense", submitExpenseForm, { merchant: "Coffee", categoryId: "00000000-0000-0000-0000-000000000001" }, "insert"],
-    ["investment", submitInvestmentForm, { kind: "mutual_fund", account: "Example Fund" }, "insert"],
   ] as const)("%s returns the closed month's message, and nothing after a good save", async (_name, submit, fields, method) => {
     stubs[method].mockResolvedValueOnce(closed);
     expect(await submit({ error: null }, form(fields))).toEqual({ error: message });

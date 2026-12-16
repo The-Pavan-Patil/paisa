@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   addCreditInputSchema,
   addExpenseInputSchema,
-  addInvestmentInputSchema,
   monthKeySchema,
   upsertSalaryInputSchema,
 } from "./schemas";
@@ -70,29 +69,6 @@ describe("ledger input schemas (audit H4)", () => {
           rupees: 200,
           merchant: "Coffee",
           categoryId: "00000000-0000-0000-0000-000000000001",
-        }).success,
-      ).toBe(true);
-    });
-  });
-
-  describe("addInvestmentInputSchema", () => {
-    it("rejects an unknown investment kind", () => {
-      expect(
-        addInvestmentInputSchema.safeParse({
-          month: validMonth,
-          rupees: 5000,
-          kind: "crypto",
-          accountSource: "Coinbase",
-        }).success,
-      ).toBe(false);
-    });
-    it("accepts a known kind without optional scheme", () => {
-      expect(
-        addInvestmentInputSchema.safeParse({
-          month: validMonth,
-          rupees: 5000,
-          kind: "mutual_fund",
-          accountSource: "Parag Parikh Flexi Cap",
         }).success,
       ).toBe(true);
     });

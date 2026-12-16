@@ -1,7 +1,7 @@
 import type { StatementCheck } from "@/lib/domain/statementCheck";
 import type { CommitOutcome, SalaryResult } from "@/lib/domain/statementImportCommit";
 import { formatPaise } from "@/lib/money";
-import { formatMonthLabel } from "@/lib/month";
+import { formatDay, formatMonthLabel } from "@/lib/month";
 
 /** What the upload route returns. */
 export type UploadResult = {
@@ -22,14 +22,7 @@ export function rowsText(n: number): string {
 
 /** "1 Dec to 31 Dec 2026". The first year shows only when it differs. Dates are `YYYY-MM-DD`. */
 export function dateRangeText(from: string, to: string): string {
-  const day = (date: string, year: boolean) =>
-    new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", {
-      day: "numeric",
-      month: "short",
-      ...(year ? { year: "numeric" } : {}),
-      timeZone: "UTC",
-    });
-  return `${day(from, from.slice(0, 4) !== to.slice(0, 4))} to ${day(to, true)}`;
+  return `${formatDay(from, from.slice(0, 4) !== to.slice(0, 4))} to ${formatDay(to, true)}`;
 }
 
 /** Shown after an upload. */

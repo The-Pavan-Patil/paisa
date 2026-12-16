@@ -5,13 +5,11 @@ import { revalidatePath } from "next/cache";
 import {
   addCreditInputSchema,
   addExpenseInputSchema,
-  addInvestmentInputSchema,
   upsertSalaryInputSchema,
   monthKeySchema,
 } from "@/lib/validation/schemas";
 import { toPgMonthDate } from "@/lib/month";
 import { rupeesToPaise } from "@/lib/money";
-import type { InvestmentKind } from "@/types/database";
 import { closeMonth } from "@/lib/domain/month";
 import { ledgerErrorMessage } from "@/lib/domain/monthLock";
 
@@ -107,41 +105,6 @@ export async function addExpense(month: string, rupees: number, merchant: string
   revalidatePath("/dashboard");
 }
 
-export async function addInvestment(
-  month: string,
-  rupees: number,
-  kind: InvestmentKind,
-  accountSource: string,
-  schemeCode?: string,
-) {
-  const parsed = addInvestmentInputSchema.safeParse({ month, rupees, kind, accountSource, schemeCode });
-  if (!parsed.success) {
-    throw new Error(firstZodMessage(parsed.error));
-  }
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    throw new Error("Unauthorized");
-  }
-
-  const { error } = await supabase.from("investment_entries").insert({
-    user_id: user.id,
-    month: toPgMonthDate(parsed.data.month),
-    amount_paise: rupeesToPaise(parsed.data.rupees),
-    kind: parsed.data.kind,
-    account_source: parsed.data.accountSource,
-    scheme_code: parsed.data.schemeCode ?? null,
-    source: "manual",
-  });
-  assertSaved(error);
-
-  revalidatePath("/monthly");
-  revalidatePath("/dashboard");
-  revalidatePath("/portfolio");
-}
-
 export async function closeMonthAction(month: string) {
   const mk = monthKeySchema.safeParse(month);
   if (!mk.success) {
@@ -195,15 +158,6 @@ export async function submitExpenseForm(_previous: FormResult, formData: FormDat
   const merchant = String(formData.get("merchant") ?? "");
   const categoryId = String(formData.get("categoryId") ?? "");
   return formResult(() => addExpense(month, rupees, merchant, categoryId));
-}
-
-export async function submitInvestmentForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
-  const month = String(formData.get("month") ?? "");
-  const rupees = Number(formData.get("rupees"));
-  const kind = String(formData.get("kind") ?? "other") as InvestmentKind;
-  const account = String(formData.get("account") ?? "");
-  const scheme = formData.get("scheme") ? String(formData.get("scheme")) : undefined;
-  return formResult(() => addInvestment(month, rupees, kind, account, scheme));
 }
 
 export async function submitCloseMonthForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
