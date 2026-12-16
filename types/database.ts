@@ -34,6 +34,9 @@ export type ImportResolutionType =
   | "investment_debit"
   | "own_transfer";
 
+export type HoldingType = "fund" | "fd" | "gold" | "other";
+export type GoldPurity = "24K" | "22K" | "18K";
+
 export interface Database {
   public: {
     Tables: {
@@ -210,6 +213,7 @@ export interface Database {
           notes: string | null;
           source: LedgerSource;
           imported_transaction_id: string | null;
+          holding_id: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -229,6 +233,7 @@ export interface Database {
           notes?: string | null;
           source?: LedgerSource;
           imported_transaction_id?: string | null;
+          holding_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -248,6 +253,7 @@ export interface Database {
           notes?: string | null;
           source?: LedgerSource;
           imported_transaction_id?: string | null;
+          holding_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -429,6 +435,8 @@ export interface Database {
           review_status: ImportedReviewStatus;
           resolution_type: ImportResolutionType;
           resolved_category_name: string | null;
+          holding_id: string | null;
+          payee_key: string | null;
           staging_meta: Json;
           dedup_key: string | null;
           bank_ref: string | null;
@@ -458,6 +466,8 @@ export interface Database {
           review_status?: ImportedReviewStatus;
           resolution_type?: ImportResolutionType;
           resolved_category_name?: string | null;
+          holding_id?: string | null;
+          payee_key?: string | null;
           staging_meta?: Json;
           dedup_key?: string | null;
           bank_ref?: string | null;
@@ -487,6 +497,8 @@ export interface Database {
           review_status?: ImportedReviewStatus;
           resolution_type?: ImportResolutionType;
           resolved_category_name?: string | null;
+          holding_id?: string | null;
+          payee_key?: string | null;
           staging_meta?: Json;
           dedup_key?: string | null;
           bank_ref?: string | null;
@@ -496,6 +508,111 @@ export interface Database {
           linked_credit_id?: string | null;
           linked_investment_id?: string | null;
           created_at?: string;
+        };
+        Relationships: [];
+      };
+      holdings: {
+        Row: {
+          id: string;
+          user_id: string;
+          type: HoldingType;
+          name: string;
+          scheme_code: string | null;
+          sip_amount_paise: number | null;
+          sip_day: number | null;
+          sip_payee_key: string | null;
+          principal_paise: number | null;
+          rate_bps: number | null;
+          start_date: string | null;
+          maturity_date: string | null;
+          interest_paid_out: boolean;
+          purity: GoldPurity | null;
+          opening_units: number | null;
+          opening_grams: number | null;
+          opening_invested_paise: number | null;
+          opening_as_of: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          type: HoldingType;
+          name: string;
+          scheme_code?: string | null;
+          sip_amount_paise?: number | null;
+          sip_day?: number | null;
+          sip_payee_key?: string | null;
+          principal_paise?: number | null;
+          rate_bps?: number | null;
+          start_date?: string | null;
+          maturity_date?: string | null;
+          interest_paid_out?: boolean;
+          purity?: GoldPurity | null;
+          opening_units?: number | null;
+          opening_grams?: number | null;
+          opening_invested_paise?: number | null;
+          opening_as_of?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          type?: HoldingType;
+          name?: string;
+          scheme_code?: string | null;
+          sip_amount_paise?: number | null;
+          sip_day?: number | null;
+          sip_payee_key?: string | null;
+          principal_paise?: number | null;
+          rate_bps?: number | null;
+          start_date?: string | null;
+          maturity_date?: string | null;
+          interest_paid_out?: boolean;
+          purity?: GoldPurity | null;
+          opening_units?: number | null;
+          opening_grams?: number | null;
+          opening_invested_paise?: number | null;
+          opening_as_of?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      payee_choices: {
+        Row: {
+          id: string;
+          user_id: string;
+          direction: "credit" | "debit";
+          payee_key: string;
+          label: string;
+          resolution_type: ImportResolutionType;
+          category_id: string | null;
+          holding_id: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          direction: "credit" | "debit";
+          payee_key: string;
+          label: string;
+          resolution_type: ImportResolutionType;
+          category_id?: string | null;
+          holding_id?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          direction?: "credit" | "debit";
+          payee_key?: string;
+          label?: string;
+          resolution_type?: ImportResolutionType;
+          category_id?: string | null;
+          holding_id?: string | null;
+          updated_at?: string;
         };
         Relationships: [];
       };
@@ -571,6 +688,14 @@ export interface Database {
           | { status: "fund_name_needed"; ids: string[] }
           | { status: "month_closed"; months: string[] }
           | { status: "rows_not_found"; ids: string[] };
+      };
+      delete_holding: {
+        Args: { p_id: string };
+        Returns: { status: "deleted" } | { status: "in_use"; entries: number } | { status: "not_found" };
+      };
+      delete_payee_choice: {
+        Args: { p_id: string };
+        Returns: { status: "deleted" } | { status: "not_found" };
       };
       undo_statement_import_batch: {
         Args: { p_batch_id: string };

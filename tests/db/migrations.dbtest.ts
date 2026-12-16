@@ -22,10 +22,10 @@ describe("migrations on a fresh database", () => {
     ]);
   });
 
-  it("give a new user a profile and 8 categories", async () => {
+  it("give a new user a profile and 14 categories", async () => {
     const user = await db.createUser();
     expect(await db.select(user, "select id from public.profiles")).toEqual([{ id: user }]);
-    expect(await db.select(user, "select name from public.categories")).toHaveLength(8);
+    expect(await db.select(user, "select name from public.categories")).toHaveLength(14);
   });
 
   it("stop a user from reading or writing another user's expenses", async () => {
