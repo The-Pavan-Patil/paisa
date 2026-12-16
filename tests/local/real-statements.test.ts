@@ -20,6 +20,12 @@ describe.skipIf(!process.env.PAISA_STATEMENTS)("real statements", () => {
       expect(checkStatement(parsed).status).toBe("ok");
     });
 
+    it(`file ${i + 1} names the account holder`, () => {
+      const found = parseHdfcXls(readFileSync(path)).accountHolder !== "";
+      console.log(`file ${i + 1}: account holder found: ${found ? "yes" : "no"}`);
+      expect(found).toBe(true);
+    });
+
     it(`file ${i + 1} adds each row once, wherever the first part was cut`, () => {
       const rows = parseHdfcXls(readFileSync(path)).transactions.map(toKeyableRow);
       const all = assignRowKeys(rows);

@@ -54,19 +54,19 @@ describe("parseHdfcXls", () => {
   const employerName = "ACME CORP";
 
   const expectedTransactions = [
-    { date: "2026-05-02", direction: "credit", amount: 8000, suggestedType: "additional_credit", suggestedCategory: "UPI Transfer Received" },
-    { date: "2026-05-03", direction: "debit", amount: 7700, suggestedType: "investment_debit", suggestedCategory: "SIP / Auto-Debit / EMI" },
-    { date: "2026-05-04", direction: "debit", amount: 295.78, suggestedType: "expense", suggestedCategory: "Subscriptions" },
-    { date: "2026-05-04", direction: "credit", amount: 2400, suggestedType: "additional_credit", suggestedCategory: "UPI Transfer Received" },
-    { date: "2026-05-04", direction: "debit", amount: 2326.78, suggestedType: "expense", suggestedCategory: "Subscriptions" },
-    { date: "2026-05-11", direction: "credit", amount: 3800, suggestedType: "additional_credit", suggestedCategory: "IMPS Received" },
-    { date: "2026-05-11", direction: "credit", amount: 63000, suggestedType: "salary_credit", suggestedCategory: "Salary" },
-    { date: "2026-05-12", direction: "credit", amount: 15993, suggestedType: "salary_credit", suggestedCategory: "Salary" },
+    { date: "2026-05-02", direction: "credit", amount: 8000 },
+    { date: "2026-05-03", direction: "debit", amount: 7700 },
+    { date: "2026-05-04", direction: "debit", amount: 295.78 },
+    { date: "2026-05-04", direction: "credit", amount: 2400 },
+    { date: "2026-05-04", direction: "debit", amount: 2326.78 },
+    { date: "2026-05-11", direction: "credit", amount: 3800 },
+    { date: "2026-05-11", direction: "credit", amount: 63000 },
+    { date: "2026-05-12", direction: "credit", amount: 15993 },
   ];
 
-  it("parses fixture and classifies transactions", () => {
+  it("reads every transaction, and sorts none of them", () => {
     const buf = buildHdfcFixtureWorkbook({ employerName });
-    const parsed = parseHdfcXls(buf, { employerName });
+    const parsed = parseHdfcXls(buf);
 
     expect(parsed.bankName.toUpperCase()).toContain("HDFC");
     expect(parsed.accountHolder).toContain("Test User");
@@ -78,14 +78,16 @@ describe("parseHdfcXls", () => {
       expect(a.date).toBe(e.date);
       expect(a.direction).toBe(e.direction);
       expect(a.amount).toBeCloseTo(e.amount, 2);
-      expect(a.suggestedType).toBe(e.suggestedType);
-      expect(a.suggestedCategory).toBe(e.suggestedCategory);
     }
 
     const totalDebits = parsed.transactions.filter((t) => t.direction === "debit").reduce((s, t) => s + t.amount, 0);
     const totalCredits = parsed.transactions.filter((t) => t.direction === "credit").reduce((s, t) => s + t.amount, 0);
     expect(totalDebits).toBeCloseTo(10322.56, 2);
     expect(totalCredits).toBeCloseTo(93193, 2);
+
+    expect(Object.keys(parsed.transactions[0]!).sort()).toEqual([
+      "amount", "bankRef", "closingBalanceSnapshot", "date", "direction", "merchantClean", "narrationRaw",
+    ]);
 
     expect(parsed.openingBalance).toBeCloseTo(129, 2);
     expect(parsed.closingBalance).toBeCloseTo(82999.44, 2);
@@ -109,21 +111,6 @@ describe("parseHdfcXls", () => {
     expect(parsed.transactions).toHaveLength(2);
     expect(parsed.transactions[0]?.date).toBe("2026-05-02");
     expect(parsed.transactions[1]?.date).toBe("2026-05-03");
-  });
-
-  it("marks ACH without known fund as requiresFundName", () => {
-    const rows: unknown[][] = [];
-    rows[0] = ["HDFC BANK"];
-    for (let i = 1; i < 20; i++) rows[i] = [];
-    rows[20] = ["Date", "Narration", "", "", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance"];
-    rows[21] = [];
-    rows[22] = ["2026-05-03", "ACH D-HDFC0000123-UNKNOWN MANDATE", "", "", 100, "", 900];
-    const ws = XLSX.utils.aoa_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-    const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
-    const parsed = parseHdfcXls(buf);
-    expect(parsed.transactions[0]?.requiresFundName).toBe(true);
   });
 });
 
@@ -162,7 +149,6 @@ describe("parseHdfcXls on the real HDFC layout", () => {
       ["debit", 5.25],
       ["credit", 120.5],
     ]);
-    expect(p.transactions[2]?.suggestedType).toBe("additional_credit");
   });
 
   it("reads a negative deposit as a debit", () => {
@@ -214,5 +200,20 @@ describe("parseHdfcXls on the real HDFC layout", () => {
     const p = parseHdfcXls(buildHdfcWorkbook({ ...base, summary: false }));
     expect(p.summary).toBeNull();
     expect([p.openingBalance, p.closingBalance]).toEqual([null, null]);
+  });
+
+  describe("account holder", () => {
+    it.each(["MR. A B EXAMPLE", "MRS A B EXAMPLE", "MS. A B EXAMPLE", "DR A B EXAMPLE"])(
+      "is read from a cell of its own: %s",
+      (holder) => {
+        expect(parseHdfcXls(buildHdfcWorkbook({ ...base, holder })).accountHolder).toBe(holder);
+      },
+    );
+
+    it("is empty when no cell has a title, and is never taken from a transaction", () => {
+      const txns = [{ date: "18/11/26", text: "MR SOMEONE ELSE", withdrawal: 5 }];
+      expect(parseHdfcXls(buildHdfcWorkbook({ ...base, txns })).accountHolder).toBe("");
+      expect(parseHdfcXls(buildHdfcWorkbook({ ...base, holder: "MRINAL ROAD BRANCH" })).accountHolder).toBe("");
+    });
   });
 });

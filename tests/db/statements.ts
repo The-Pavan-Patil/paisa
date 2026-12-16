@@ -2,6 +2,7 @@ import { buildStagingRows } from "@/lib/domain/statementStaging";
 import { rupeesToPaise } from "@/lib/money";
 import { parseHdfcXls } from "@/lib/parsers/hdfc-xls";
 import { buildHdfcWorkbook, type FixtureTxn } from "@/lib/parsers/__tests__/hdfc-fixture";
+import { sortRows, type SortableRow, type SortContext } from "@/lib/sorting/sortRows";
 import { json, type TestDb } from "./harness";
 
 export type StageResult = {
@@ -14,10 +15,10 @@ export type StageResult = {
 
 export const OPENING = 100_000;
 
-/** The SQL that stages an invented statement, read and sorted by the real code. */
+/** The SQL that stages an invented statement, read by the real code. */
 export function stageSql(txns: FixtureTxn[]): string {
   const file = buildHdfcWorkbook({ txns, opening: OPENING, from: "01/12/2026", to: "31/12/2026" });
-  const parsed = parseHdfcXls(file, { employerName: "EXAMPLE EMPLOYER" });
+  const parsed = parseHdfcXls(file);
   const batch = {
     source_filename: "statement.xls",
     statement_from: parsed.statementFrom,
@@ -26,16 +27,48 @@ export function stageSql(txns: FixtureTxn[]): string {
     closing_balance_paise: null,
     statement_check: { status: "ok" },
   };
-  const rows = buildStagingRows(parsed, {
-    salaryPaiseByMonth: {},
-    defaultSalaryPaise: null,
-    categoryIdByName: new Map(),
-  });
+  const rows = buildStagingRows(parsed, []);
   return `select public.stage_statement_import(${json(batch)}, ${json(rows)}) as r`;
 }
 
+const CONTEXT: SortContext = {
+  employerName: "EXAMPLE EMPLOYER",
+  salaryPaiseByMonth: {},
+  defaultSalaryPaise: null,
+  sips: [],
+  savedSips: [],
+  choices: [],
+};
+
+/**
+ * Stages an invented statement and answers the review as the owner would: rows the rules know keep their
+ * answer. Of the rest, an ACH debit is an investment, other debits are "Other" and credits are extra credit.
+ */
 export async function stage(db: TestDb, userId: string, txns: FixtureTxn[]): Promise<StageResult> {
   const [row] = await db.select<{ r: StageResult }>(userId, stageSql(txns));
+  const { batch_id } = row!.r;
+
+  const waiting = await db.select<Omit<SortableRow, "ownAccount">>(
+    userId,
+    `select id, txn_date as date, direction, amount_paise as "amountPaise", narration_raw as narration, bank_ref as "bankRef"
+     from public.imported_transactions where batch_id = '${batch_id}' and review_status = 'pending'`,
+  );
+  const sorted = sortRows(waiting.map((r) => ({ ...r, ownAccount: false })), CONTEXT);
+  const answers = waiting.map((r) => {
+    const { type, category } = sorted.get(r.id)!;
+    if (type !== "pending") return { id: r.id, type, category };
+    if (r.direction === "credit") return { id: r.id, type: "additional_credit", category: null };
+    return r.narration.startsWith("ACH D")
+      ? { id: r.id, type: "investment_debit", category: null }
+      : { id: r.id, type: "expense", category: "Other" };
+  });
+  await db.exec(
+    userId,
+    `update public.imported_transactions t
+     set resolution_type = a.type::public.import_resolution_type, resolved_category_name = a.category
+     from jsonb_to_recordset(${json(answers)}) as a (id uuid, type text, category text)
+     where t.id = a.id`,
+  );
   return row!.r;
 }
 

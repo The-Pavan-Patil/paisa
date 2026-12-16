@@ -54,7 +54,8 @@ describe("commit_statement_import_batch", () => {
     ]);
     await db.exec(
       user,
-      "update public.imported_transactions set resolution_type = 'own_transfer' where amount_paise = 70000",
+      `update public.imported_transactions set resolution_type = 'own_transfer' where amount_paise = 70000;
+       update public.imported_transactions set staging_meta = '{"fund_name":"Example Fund"}' where amount_paise = 500000`,
     );
     expect(await save(db, user, batch_id)).toMatchObject({ saved: 3, left_out: 1, waiting: 0, salary: [] });
     expect(await ledger(db, user)).toEqual({
@@ -66,8 +67,8 @@ describe("commit_statement_import_batch", () => {
           month: "2026-12",
           rupees: 5000,
           kind: "other",
-          account_source: "PARAG PARIKH",
-          notes: "Imported: PARAG PARIKH",
+          account_source: "Example Fund",
+          notes: "Imported: Example Fund",
         },
       ],
     });
@@ -128,9 +129,10 @@ describe("commit_statement_import_batch", () => {
       const result = await ledger(db, parts);
       expect(result).toEqual(await ledger(db, whole));
       expect(result.salary).toEqual([{ month: "2026-12", rupees: 85000 }]);
-      expect(result.credits.map((c) => c.rupees)).toEqual([120.5, 1500]);
+      // The returned payment and its refund are both left out.
+      expect(result.credits.map((c) => c.rupees)).toEqual([1500]);
       expect(result.investments).toHaveLength(1);
-      expect(result.expenses).toHaveLength(11);
+      expect(result.expenses).toHaveLength(10);
     });
   }
 
@@ -138,7 +140,7 @@ describe("commit_statement_import_batch", () => {
     const user = await db.createUser();
     const { batch_id } = await stage(db, user, DECEMBER);
     const ids = await rowIds(db, user, batch_id);
-    expect(await save(db, user, batch_id, ids)).toMatchObject({ saved: 15 });
+    expect(await save(db, user, batch_id, ids)).toMatchObject({ saved: 13, left_out: 2 });
     const [once, saved] = [await ledger(db, user), await batchOf(user, batch_id)];
 
     expect(await save(db, user, batch_id, ids)).toMatchObject({ status: "saved", saved: 0, left_out: 0, waiting: 0 });
@@ -159,7 +161,7 @@ describe("commit_statement_import_batch", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     const [second] = await Promise.all([save(db, user, batch_id, ids), slow]);
     expect(second).toMatchObject({ status: "saved", saved: 0 });
-    expect((await ledger(db, user)).expenses).toHaveLength(11);
+    expect((await ledger(db, user)).expenses).toHaveLength(10);
   });
 
   describe("salary", () => {
@@ -482,6 +484,10 @@ describe("commit_statement_import_batch", () => {
       shop("02/12/26", 20),
       { date: "05/12/26", text: "ACH D- T0002-SOME MANDATE", ref: "900004", withdrawal: 5000 },
     ]);
+    await db.exec(
+      user,
+      `update public.imported_transactions set staging_meta = '{"requires_fund_name":true}' where resolution_type = 'investment_debit'`,
+    );
     const ids = await rowIds(db, user, batch_id, "resolution_type = 'investment_debit'");
     expect(await save(db, user, batch_id)).toEqual({ status: "fund_name_needed", ids });
     expect(await ledger(db, user)).toEqual(EMPTY);

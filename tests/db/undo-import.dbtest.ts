@@ -50,9 +50,9 @@ describe("undo_statement_import_batch", () => {
     const before = await ledger(db, user);
     const { batch_id } = await stage(db, user, DECEMBER);
     const ids = await rowIds(db, user, batch_id);
-    expect(await save(db, user, batch_id, ids.slice(0, 8))).toMatchObject({ saved: 8, waiting: 7 });
+    expect(await save(db, user, batch_id, ids.slice(0, 8))).toMatchObject({ saved: 7, left_out: 1, waiting: 7 });
 
-    expect(await undo(user, batch_id)).toEqual({ status: "done", removed: 8 });
+    expect(await undo(user, batch_id)).toEqual({ status: "done", removed: 7 });
     expect(await ledger(db, user)).toEqual(before);
     expect(await statuses(user)).toEqual([{ review_status: "pending", rows: 15 }]);
     expect(
@@ -175,7 +175,7 @@ describe("delete_statement_import_batch", () => {
     const { batch_id } = await stage(db, user, DECEMBER);
     const ids = await rowIds(db, user, batch_id);
     await save(db, user, batch_id, ids.slice(0, 8));
-    expect(await remove(user, batch_id)).toEqual({ status: "done", removed: 8 });
+    expect(await remove(user, batch_id)).toEqual({ status: "done", removed: 7 });
     expect(await ledger(db, user)).toEqual(EMPTY);
     expect(await db.select(user, "select id from public.import_batches")).toEqual([]);
 
@@ -190,7 +190,7 @@ describe("delete_statement_import_batch", () => {
         `select entity_id, jsonb_array_length(old_value_json->'ledger_rows_removed') as removed
          from public.audit_events where action = 'statement_import_delete'`,
       ),
-    ).toEqual([{ entity_id: batch_id, removed: 8 }]);
+    ).toEqual([{ entity_id: batch_id, removed: 7 }]);
   });
 
   it("removes an upload with nothing saved at any age", async () => {
@@ -227,7 +227,7 @@ describe("delete_statement_import_batch", () => {
     const second = await stage(db, user, DECEMBER);
     await save(db, user, second.batch_id);
 
-    expect(await remove(user, first.batch_id)).toEqual({ status: "done", removed: 12 });
+    expect(await remove(user, first.batch_id)).toEqual({ status: "done", removed: 10 });
     expect(await rowIds(db, user, second.batch_id, "review_status = 'imported'")).toHaveLength(3);
     const left = await ledger(db, user);
     expect(left.expenses.map((e) => e.rupees)).toEqual([800, 2200]);

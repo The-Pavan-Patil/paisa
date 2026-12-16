@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DECEMBER, type FixtureTxn } from "@/lib/parsers/__tests__/hdfc-fixture";
 import { createTestDb, type TestDb } from "./harness";
-import { stage, stageSql } from "./statements";
+import { stage, stageSql, type StageResult } from "./statements";
 
 let db: TestDb;
 beforeAll(async () => {
@@ -67,9 +67,10 @@ describe("stage_statement_import", () => {
     ).toEqual([{ status: "committed", raw_count: 15, duplicate_count: 15, month: null }]);
   });
 
-  it("stores what the file says", async () => {
+  it("stores what the file says, and no guess", async () => {
     const user = await db.createUser();
-    const { batch_id } = await stage(db, user, DECEMBER);
+    const [staged] = await db.select<{ r: StageResult }>(user, stageSql(DECEMBER));
+    const { batch_id } = staged!.r;
     expect(
       await db.select(
         user,
@@ -96,7 +97,8 @@ describe("stage_statement_import", () => {
       await db.select(
         user,
         `select txn_date, amount_paise, direction, bank_ref, dedup_key, upstream_txn_id, merchant_raw, description_raw,
-                narration_raw, normalized_merchant, review_status, resolution_type, closing_balance_paise, staging_meta
+                narration_raw, normalized_merchant, review_status, resolution_type, detected_type, resolved_category_name,
+                suggested_category_id, confidence_score, closing_balance_paise, staging_meta
          from public.imported_transactions where amount_paise = 500000`,
       ),
     ).toEqual([
@@ -112,9 +114,13 @@ describe("stage_statement_import", () => {
         narration_raw: "ACH D- T00001000000000001-PARAG PARIKH",
         normalized_merchant: "ACH Auto-Debit (SIP/EMI)",
         review_status: "pending",
-        resolution_type: "investment_debit",
+        resolution_type: "pending",
+        detected_type: null,
+        resolved_category_name: null,
+        suggested_category_id: null,
+        confidence_score: null,
         closing_balance_paise: 16_196_000,
-        staging_meta: { requires_fund_name: false, fund_name: "PARAG PARIKH" },
+        staging_meta: { own_account: false },
       },
     ]);
   });

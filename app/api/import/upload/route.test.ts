@@ -12,7 +12,7 @@ const stubs = vi.hoisted(() => {
     const q: Record<string, unknown> = {
       then: (resolve: (r: unknown) => unknown) => Promise.resolve(result).then(resolve),
     };
-    for (const m of ["select", "eq", "gte", "lte", "maybeSingle"]) q[m] = () => q;
+    for (const m of ["select", "eq", "maybeSingle"]) q[m] = () => q;
     return q;
   };
   const supabase = {
@@ -42,15 +42,13 @@ const december = { opening: 100000, from: "01/12/2026", to: "31/12/2026" };
 beforeEach(() => {
   stubs.rpc.mockReset();
   stubs.failing.clear();
-  stubs.tables.profiles = { employer_name: null, default_salary_paise: null };
-  stubs.tables.categories = [{ id: "cat-1", name: "Shopping" }];
-  stubs.tables.monthly_salary = [{ month: "2026-12-01", amount_paise: 8_500_000 }];
+  stubs.tables.profiles = { full_name: null };
 });
 
 describe("POST /api/import/upload", () => {
-  // Without these the salary row would be staged as a plain credit, and salary would count twice.
-  it.each(["profiles", "monthly_salary", "categories"])("stores nothing when %s cannot be read", async (table) => {
-    stubs.failing.add(table);
+  // Without the owner's name, money between their own accounts would look like spending.
+  it("stores nothing when the profile cannot be read", async () => {
+    stubs.failing.add("profiles");
     const { status, json } = await upload(buildHdfcWorkbook({ ...december, txns: DECEMBER }));
     expect(status).toBe(500);
     expect(json.error).toEqual({ code: "lookup_failed", message: "connection lost" });
@@ -87,7 +85,18 @@ describe("POST /api/import/upload", () => {
       statement_check: { status: "ok" },
     });
     expect(args.p_rows).toHaveLength(15);
-    expect(args.p_rows.filter((r: { resolution_type: string }) => r.resolution_type === "salary_credit")).toHaveLength(1);
+    expect(new Set(args.p_rows.map((r: { resolution_type: string }) => r.resolution_type))).toEqual(new Set(["pending"]));
+  });
+
+  it("knows the owner's other account by the name in the file, or in the profile", async () => {
+    stubs.rpc.mockResolvedValue({ data: { batch_id: "b", total: 3, new: 3, repeats: 0, waiting: [] }, error: null });
+    stubs.tables.profiles = { full_name: "C D Example" };
+    const txns = ["A B EXAMPLE", "C D EXAMPLE", "A FRIEND"].map((name, i) => ({
+      date: "04/12/26", text: `UPI-${name}-SOMEONE@EXAMPLE-EXMP0000001-40000${i}-PAY`, ref: `${i + 1}`, withdrawal: 10,
+    }));
+    await upload(buildHdfcWorkbook({ ...december, holder: "MR. A B EXAMPLE", txns }));
+    const rows: { staging_meta: { own_account: boolean } }[] = stubs.rpc.mock.calls[0]![1].p_rows;
+    expect(rows.map((r) => r.staging_meta.own_account)).toEqual([true, true, false]);
   });
 
   it("refuses an HDFC file with no transactions, and stores nothing", async () => {

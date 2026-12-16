@@ -1,13 +1,5 @@
 import * as XLSX from "xlsx";
 
-export type SuggestedType =
-  | "salary_credit"
-  | "additional_credit"
-  | "investment_debit"
-  | "expense"
-  | "own_transfer"
-  | "ignore";
-
 export type ParsedTransaction = {
   date: string;
   narrationRaw: string;
@@ -17,11 +9,6 @@ export type ParsedTransaction = {
   closingBalanceSnapshot: number;
   /** The bank's reference number without leading zeros; null when blank or all zeros. */
   bankRef: string | null;
-  suggestedType: SuggestedType;
-  suggestedCategory: string | null;
-  confidence: number;
-  requiresFundName?: boolean;
-  fundNameHint?: string | null;
 };
 
 /** What the bank itself states at the end of the file. */
@@ -44,9 +31,6 @@ export type ParsedStatement = {
   summary: StatementSummary | null;
   transactions: ParsedTransaction[];
 };
-
-const KNOWN_SUBSCRIPTION = /NETFLIX|SPOTIFY|HOTSTAR|YOUTUBE|PRIME VIDEO|APPLE\.COM\/BILL|GOOGLE ONE|CURSOR|OPENAI/i;
-const KNOWN_FUND = /PARAG PARIKH|PPFAS|HDFC (MIDCAP|INDEX)|AXIS (BLUECHIP|MIDCAP)|SBI SMALL CAP|ICICI PRUDENTIAL/i;
 
 function titleCaseWords(s: string): string {
   return s
@@ -142,125 +126,15 @@ export function cleanMerchantName(narrationRaw: string): string {
   return titleCaseWords(raw.slice(0, 80)) || "Unknown";
 }
 
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-type ClassifiedPartial = {
-  merchantClean: string;
-  suggestedType: SuggestedType;
-  suggestedCategory: string | null;
-  confidence: number;
-  requiresFundName?: boolean;
-  fundNameHint?: string | null;
-};
-
-function classifyTransaction(
-  narrationRaw: string,
-  direction: "credit" | "debit",
-  opts: { employerName: string | null; accountHolder: string },
-): ClassifiedPartial {
-  const upper = narrationRaw.toUpperCase();
-  const employer = (opts.employerName ?? "").trim().toUpperCase();
-  const holder = (opts.accountHolder ?? "").trim().toUpperCase();
-
-  const merchantClean = cleanMerchantName(narrationRaw);
-
-  if (holder.length >= 3) {
-    const reSelf = new RegExp(`${escapeRe(holder)}.{0,80}${escapeRe(holder)}`, "i");
-    if (reSelf.test(upper) || /\bSELF\s+TO\s+SELF\b/i.test(narrationRaw) || /\bOWN\s+ACCOUNT\b/i.test(upper)) {
-      return {
-        merchantClean,
-        suggestedType: "own_transfer",
-        suggestedCategory: null,
-        confidence: 0.9,
-        requiresFundName: false,
-        fundNameHint: null,
-      };
-    }
-  }
-
-  if (direction === "debit" && upper.includes("ACH D")) {
-    const fundMatch = narrationRaw.match(KNOWN_FUND);
-    return {
-      merchantClean,
-      suggestedType: "investment_debit",
-      suggestedCategory: "SIP / Auto-Debit / EMI",
-      confidence: 0.85,
-      requiresFundName: !fundMatch,
-      fundNameHint: fundMatch ? fundMatch[0] : null,
-    };
-  }
-
-  const isUpiImpsNeftCr =
-    direction === "credit" &&
-    (upper.includes("NEFT CR") || upper.includes("IMPS") || upper.includes("UPI"));
-
-  if (isUpiImpsNeftCr) {
-    if (employer && upper.includes(employer)) {
-      return {
-        merchantClean,
-        suggestedType: "salary_credit",
-        suggestedCategory: "Salary",
-        confidence: 0.92,
-        requiresFundName: false,
-        fundNameHint: null,
-      };
-    }
-    let cat: string | null = "Other Credit";
-    if (upper.includes("UPI")) cat = "UPI Transfer Received";
-    else if (upper.includes("IMPS")) cat = "IMPS Received";
-    else if (upper.includes("NEFT CR")) cat = "NEFT Received";
-    return {
-      merchantClean,
-      suggestedType: "additional_credit",
-      suggestedCategory: cat,
-      confidence: 0.88,
-      requiresFundName: false,
-      fundNameHint: null,
-    };
-  }
-
-  if (direction === "debit" && (upper.includes("POS") || KNOWN_SUBSCRIPTION.test(narrationRaw))) {
-    let cat = "Shopping";
-    if (KNOWN_SUBSCRIPTION.test(narrationRaw)) cat = "Subscriptions";
-    return {
-      merchantClean,
-      suggestedType: "expense",
-      suggestedCategory: cat,
-      confidence: 0.8,
-      requiresFundName: false,
-      fundNameHint: null,
-    };
-  }
-
-  if (direction === "debit") {
-    return {
-      merchantClean,
-      suggestedType: "expense",
-      suggestedCategory: "Other Expense",
-      confidence: 0.5,
-      requiresFundName: false,
-      fundNameHint: null,
-    };
-  }
-
-  return {
-    merchantClean,
-    suggestedType: "additional_credit",
-    suggestedCategory: "Other Credit",
-    confidence: 0.5,
-    requiresFundName: false,
-    fundNameHint: null,
-  };
-}
-
-function extractAccountHolder(rows: unknown[][]): string {
+/** HDFC prints the name in a cell of its own with a title, and no label. Other exports have a label. */
+function extractAccountHolder(rows: unknown[][], headerIdx: number): string {
   const head = rows.slice(0, 25).map((r) => r.map(cellStr).join(" ")).join("\n");
   const m =
     head.match(/(?:customer\s*name|account\s*name)\s*:\s*([^\n\r|]+)/i) ||
     head.match(/name\s*:\s*([A-Za-z][A-Za-z\s.'-]{2,60})/i);
-  return m?.[1]?.trim() ?? "";
+  if (m?.[1]) return m[1].trim();
+  const cells = rows.slice(0, Math.max(headerIdx, 0)).flatMap((r) => r.map(cellStr));
+  return cells.find((c) => /^(?:MR|MRS|MS|DR)(?:\.\s*|\s+)\S/i.test(c)) ?? "";
 }
 
 function extractStatementRange(rows: unknown[][]): { from: string; to: string } {
@@ -340,10 +214,7 @@ function headerColIndex(header: unknown[], ...names: string[]): number {
   return -1;
 }
 
-export function parseHdfcXls(
-  buffer: Buffer,
-  options?: { employerName?: string | null },
-): ParsedStatement {
+export function parseHdfcXls(buffer: Buffer): ParsedStatement {
   const wb = XLSX.read(buffer, { type: "buffer", cellDates: true });
   const sheetName = wb.SheetNames[0];
   if (!sheetName) {
@@ -358,10 +229,10 @@ export function parseHdfcXls(
   // AUDIT L3: keep the raw signature cell so the upload route can verify it
   // without re-running XLSX.read just to peek at cell A1.
   const bankName = cellStr(rows[0]?.[0]);
-  const accountHolder = extractAccountHolder(rows);
+  const headerIdx = findHeaderRowIndex(rows);
+  const accountHolder = extractAccountHolder(rows, headerIdx);
   const range = extractStatementRange(rows);
 
-  const headerIdx = findHeaderRowIndex(rows);
   if (headerIdx < 0) {
     return { ...emptyStatement(bankName), accountHolder, statementFrom: range.from, statementTo: range.to };
   }
@@ -405,24 +276,14 @@ export function parseHdfcXls(
 
     const closingSnapshot = cellNum(row[closeIdx]);
 
-    const cls = classifyTransaction(narr, direction, {
-      employerName: options?.employerName ?? null,
-      accountHolder,
-    });
-
     transactions.push({
       date: dateStr,
       narrationRaw: narr,
-      merchantClean: cls.merchantClean,
+      merchantClean: cleanMerchantName(narr),
       direction,
       amount,
       closingBalanceSnapshot: closingSnapshot,
       bankRef: parseBankRef(row[refIdx]),
-      suggestedType: cls.suggestedType,
-      suggestedCategory: cls.suggestedCategory,
-      confidence: cls.confidence,
-      requiresFundName: cls.requiresFundName,
-      fundNameHint: cls.fundNameHint ?? null,
     });
     summaryStart = r + 1;
   }

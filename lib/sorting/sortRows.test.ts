@@ -1,0 +1,231 @@
+import { describe, expect, it } from "vitest";
+import type { Sip } from "./sip";
+import { sortRows, type SortableRow, type SortContext, type Sorted } from "./sortRows";
+
+const NONE: SortContext = {
+  employerName: null,
+  salaryPaiseByMonth: {},
+  defaultSalaryPaise: null,
+  sips: [],
+  savedSips: [],
+  choices: [],
+};
+const SET: SortContext = { ...NONE, employerName: "Example Employer", salaryPaiseByMonth: { "2026-12": 8_200_000 } };
+
+let n = 0;
+const row = (direction: "credit" | "debit", narration: string, rupees: number, over: Partial<SortableRow> = {}): SortableRow => ({
+  id: `r${++n}`,
+  date: "2026-12-05",
+  direction,
+  amountPaise: rupees * 100,
+  narration,
+  bankRef: null,
+  ownAccount: false,
+  ...over,
+});
+const debit = (narration: string, rupees = 500, over: Partial<SortableRow> = {}) => row("debit", narration, rupees, over);
+const credit = (narration: string, rupees = 500, over: Partial<SortableRow> = {}) => row("credit", narration, rupees, over);
+const pay = (rupees: number, over: Partial<SortableRow> = {}) =>
+  credit("NEFT CR-EXMP0000001-EXAMPLE EMPLOYER-PAYROLL-EXMPN1", rupees, over);
+const sort = (rows: SortableRow[], ctx: Partial<SortContext> = {}): Sorted[] => {
+  const sorted = sortRows(rows, { ...NONE, ...ctx });
+  return rows.map((r) => sorted.get(r.id)!);
+};
+
+const SWIGGY = "UPI-SWIGGY LIMITED-SWIGGY@EXAMPLE-EXMP0000001-400005-PAY";
+const MANDATE = "ACH D- T0001-ABC123";
+const PENDING: Sorted = { type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null };
+const fund = (over: Partial<Sip> = {}): Sip => ({
+  holdingId: "h1", name: "Example Flexi", amountPaise: 500_000, day: 5, payeeKey: null, ...over,
+});
+
+describe("sortRows", () => {
+  it("leaves out money between the owner's accounts, whatever else it looks like", () => {
+    const own = pay(82000, { ownAccount: true });
+    expect(sort([own], SET)).toEqual([
+      { ...PENDING, type: "own_transfer", sure: true, reason: "Between your own accounts" },
+    ]);
+  });
+
+  describe("reversed payments", () => {
+    const reversed = { ...PENDING, type: "ignore", sure: true, reason: "Reversed on 12 Dec" };
+
+    it("are both left out", () => {
+      const rows = [
+        debit(SWIGGY, 500, { date: "2026-12-08", bankRef: "400006" }),
+        credit("REV-400006", 500, { date: "2026-12-12", bankRef: "400006" }),
+      ];
+      expect(sort(rows)).toEqual([reversed, reversed]);
+    });
+
+    it.each<[string, Partial<SortableRow>, Partial<SortableRow>]>([
+      ["no reference", {}, {}],
+      ["different references", { bankRef: "400006" }, { bankRef: "400007" }],
+      ["different amounts", { bankRef: "400006" }, { bankRef: "400006", amountPaise: 49_900 }],
+      ["dates more than 5 days apart", { bankRef: "400006", date: "2026-12-05" }, { bankRef: "400006", date: "2026-12-11" }],
+    ])("need more than %s", (_name, a, b) => {
+      expect(sort([debit("A SHOP", 500, a), credit("A SHOP", 500, b)])).toEqual([PENDING, PENDING]);
+    });
+
+    it("are not guessed when two charges share the refund's reference", () => {
+      const same = { bankRef: "400006" };
+      expect(sort([debit("A SHOP", 500, same), debit("A SHOP", 500, same), credit("A SHOP", 500, same)])).toEqual([
+        PENDING, PENDING, PENDING,
+      ]);
+    });
+
+    it("wait for the owner when the charge is not in this upload", () => {
+      expect(sort([credit("POS 1234 BOOK SHOP", 500, { bankRef: "400006" })])).toEqual([PENDING]);
+    });
+  });
+
+  describe("salary", () => {
+    const salary = { ...PENDING, type: "salary_credit" };
+
+    it("confirms the amount already set", () => {
+      expect(sort([pay(82000)], SET)).toEqual([
+        { ...salary, sure: true, reason: "Matches your salary", flag: "confirms_salary" },
+      ]);
+    });
+
+    it("sets a month that has none", () => {
+      expect(sort([pay(85000)], { ...SET, salaryPaiseByMonth: {} })).toEqual([
+        { ...salary, sure: true, reason: "Sets your salary for December 2026" },
+      ]);
+    });
+
+    it("asks when another amount is set", () => {
+      expect(sort([pay(85000)], SET)).toEqual([
+        { ...salary, reason: "Your salary is ₹82,000. This is ₹85,000." },
+      ]);
+    });
+
+    it("takes the row equal to the set salary, then the largest, and calls the rest extra credit", () => {
+      const extra = { ...salary, sure: true, reason: "Extra credit. Another payment is your December 2026 salary." };
+      const rows = [pay(90000), pay(82000), pay(1200, { date: "2026-12-20" })];
+      expect(sort(rows, SET).map((s) => s.reason)).toEqual([extra.reason, "Matches your salary", extra.reason]);
+      expect(sort([pay(4500), pay(85000)], { ...SET, salaryPaiseByMonth: {} })).toEqual([
+        extra,
+        { ...salary, sure: true, reason: "Sets your salary for December 2026" },
+      ]);
+    });
+
+    it("treats each month on its own", () => {
+      const rows = [pay(82000, { date: "2026-11-30" }), pay(82000)];
+      expect(sort(rows, SET).map((s) => s.reason)).toEqual(["Sets your salary for November 2026", "Matches your salary"]);
+    });
+
+    it.each<[string, SortableRow, Partial<SortContext>, boolean]>([
+      ["the employer's name", pay(100), SET, true],
+      ["the employer's name as part of a word", credit("NEFT CR-X-EXAMPLE EMPLOYERS UNION-PAY", 100), SET, false],
+      ["the word salary", credit("NEFT CR-X-SOMEONE-Salary_Nov", 100), {}, true],
+      ["salary inside another word", credit("UPI-SALARYMAN CAFE-REFUND", 100), {}, false],
+      ["the month's exact amount", credit("NEFT CR-X-SOMEONE", 82000), SET, true],
+      ["nearly the month's amount", credit("NEFT CR-X-SOMEONE", 81999), SET, false],
+      ["the default amount, with none set", credit("NEFT CR-X-SOMEONE", 90000), { defaultSalaryPaise: 9_000_000 }, true],
+      ["the default amount, with another set", credit("NEFT CR-X-SOMEONE", 90000), { ...SET, defaultSalaryPaise: 9_000_000 }, false],
+      ["a debit", debit("UPI-SALARY ADVANCE BACK", 82000), SET, false],
+      ["a blank employer name", credit("NEFT CR-X-SOMEONE", 100), { employerName: " " }, false],
+    ])("looks at %s", (_name, r, ctx, expected) => {
+      expect(sort([r], ctx)[0]!.type === "salary_credit").toBe(expected);
+    });
+  });
+
+  describe("SIPs", () => {
+    const investment = { ...PENDING, type: "investment_debit", holdingId: "h1" };
+
+    it("are sure once the payee is known", () => {
+      expect(sort([debit(MANDATE, 5000)], { sips: [fund({ payeeKey: "ACH T0001" })] })).toEqual([
+        { ...investment, sure: true, reason: "Matches your Example Flexi SIP" },
+      ]);
+    });
+
+    it("need one confirmation the first time", () => {
+      expect(sort([debit(MANDATE, 5000)], { sips: [fund()] })).toEqual([
+        { ...investment, reason: "Looks like your Example Flexi SIP. Confirm it once." },
+      ]);
+    });
+
+    it("point out a changed amount", () => {
+      expect(sort([debit(MANDATE, 6000)], { sips: [fund({ payeeKey: "ACH T0001" })] })).toEqual([
+        { ...investment, reason: "Your Example Flexi SIP is ₹5,000. This is ₹6,000.", flag: "sip_amount_changed" },
+      ]);
+    });
+
+    it("do not pick one of several", () => {
+      expect(sort([debit(MANDATE, 5000)], { sips: [fund(), fund({ holdingId: "h2", name: "Other" })] })).toEqual([
+        { ...investment, holdingId: null, reason: "Could be any of 2 SIPs of ₹5,000" },
+      ]);
+    });
+
+    it("use the debits already saved", () => {
+      const savedSips = [{ holdingId: "h1", date: "2026-12-04" }];
+      expect(sort([debit(MANDATE, 5000)], { sips: [fund()], savedSips })).toEqual([PENDING]);
+    });
+
+    it("never match a credit, or a debit that came back", () => {
+      const ref = { bankRef: "400006" };
+      const rows = [debit(MANDATE, 5000, ref), credit("ACH RETURN", 5000, ref), debit(MANDATE, 5000, { date: "2026-12-07" })];
+      expect(sort(rows, { sips: [fund()] }).map((s) => s.type)).toEqual(["ignore", "ignore", "investment_debit"]);
+      expect(sort([credit("ACH C- FUND HOUSE", 5000)], { sips: [fund()] })).toEqual([PENDING]);
+    });
+  });
+
+  describe("remembered payees", () => {
+    const choice = (over: Partial<SortContext["choices"][number]>): SortContext["choices"][number] => ({
+      direction: "debit", payeeKey: "SWIGGY LIMITED", type: "expense", category: "Shopping", holdingId: null, ...over,
+    });
+
+    it("beat the well-known names", () => {
+      expect(sort([debit(SWIGGY)], { choices: [choice({})] })).toEqual([
+        { ...PENDING, type: "expense", category: "Shopping", sure: true, reason: "You chose this before" },
+      ]);
+    });
+
+    it("lose to a SIP", () => {
+      const choices = [choice({ payeeKey: "ACH T0001" })];
+      expect(sort([debit(MANDATE, 5000)], { choices, sips: [fund({ payeeKey: "ACH T0001" })] })[0]).toMatchObject({
+        type: "investment_debit",
+        holdingId: "h1",
+      });
+    });
+
+    it("fill in an investment's holding, but are not sure of it", () => {
+      const choices = [choice({ payeeKey: "ACH T0001", type: "investment_debit", category: null, holdingId: "h9" })];
+      expect(sort([debit(MANDATE, 5000)], { choices })).toEqual([
+        { ...PENDING, type: "investment_debit", holdingId: "h9", reason: "You chose this before" },
+      ]);
+    });
+
+    it("count for one direction only", () => {
+      expect(sort([credit(SWIGGY)], { choices: [choice({})] })).toEqual([PENDING]);
+      const refund = choice({ direction: "credit", type: "additional_credit", category: null });
+      expect(sort([credit(SWIGGY)], { choices: [refund] })[0]).toMatchObject({ type: "additional_credit", sure: true });
+    });
+
+    it("never match a payee without a key", () => {
+      expect(sort([debit("400010")], { choices: [choice({ payeeKey: "" })] })).toEqual([PENDING]);
+    });
+  });
+
+  describe("well-known names", () => {
+    it("sort a debit", () => {
+      expect(sort([debit(SWIGGY), debit("UPI-ZERODHA BROKING-Z@EXAMPLE-EXMP0000001-400005-PAY")])).toEqual([
+        { ...PENDING, type: "expense", category: "Food", sure: true, reason: "Known name: Swiggy" },
+        { ...PENDING, type: "investment_debit", reason: "Known name: Zerodha" },
+      ]);
+    });
+
+    it("do not sort a credit", () => {
+      expect(sort([credit(SWIGGY), credit("UPI-ZERODHA BROKING-Z@EXAMPLE-EXMP0000001-400005-PAY")])).toEqual([
+        PENDING, PENDING,
+      ]);
+    });
+  });
+
+  it("guesses nothing about anyone else", () => {
+    expect(sort([debit("UPI-R KUMAR-RK@EXAMPLE-EXMP0000001-400005-UBER"), credit("IMPS-1-A FRIEND-BANK-DINNER")])).toEqual([
+      PENDING, PENDING,
+    ]);
+  });
+});
