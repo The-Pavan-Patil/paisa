@@ -33,6 +33,8 @@ log entry.
   `commit_statement_import_batch(p_batch_id, p_ids, p_salary_choices)`; do not
   work around it. Upload, undo and delete are RPCs too: `stage_statement_import`,
   `undo_statement_import_batch`, `delete_statement_import_batch`.
+- **A guess is never saved as a fact.** No expense without one of the user's categories, no
+  investment without a holding. The commit RPC refuses both.
 - Every destructive action writes an `audit_events` row.
 - Every user-owned table has RLS — do not bypass with client-side filtering.
 - No `any` in TypeScript without an inline `// reason: ...` comment.
@@ -72,11 +74,17 @@ remaining_balance = salary + additional_credits + carry_forward_in
   migration `20260528130000_dedup_unique_and_commit_rpc.sql`. The key comes from
   `lib/domain/statementRowKey.ts`: date, amount, direction, bank reference and
   position among identical rows. Never the bank's text, which changes between exports.
+- An upload stores facts only. `sortRows` (`lib/sorting/sortRows.ts`) decides what each row is when the
+  upload is opened. What it decides is not stored until the owner saves, and `staging_meta.chosen` marks
+  what the owner chose themselves.
+- A payee's key comes from `lib/sorting/payee.ts`. The sender's note is never used to sort.
+- Investments come from statement rows, not from a form. Delete a holding or a remembered payee only with
+  `delete_holding` and `delete_payee_choice`.
 
 ## Distinct concepts — do not collapse
 
 Fixed salary · additional credits · carry-forward in · carry-forward out ·
-expenses · investments · staged imports · month locks · audit events.
+expenses · investments · holdings · remembered payees · staged imports · month locks · audit events.
 
 ## When you change code
 

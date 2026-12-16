@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { HoldingRow } from "@/lib/domain/holdings";
-import { salaryQuestionText } from "@/lib/domain/importMessages";
+import { ROW_TYPE_LABELS, salaryQuestionText, sortedAsText } from "@/lib/domain/importMessages";
 import { isUnfinished, rowAccessText, type RowAccess, type ReviewGroup } from "@/lib/domain/importReview";
 import type { RowState } from "@/lib/domain/reviewEdits";
 import type { SalaryChoice } from "@/lib/domain/statementImportCommit";
@@ -13,7 +13,7 @@ import { formatPaise } from "@/lib/money";
 import { formatDay } from "@/lib/month";
 import type { Sorted } from "@/lib/sorting/sortRows";
 import { cn } from "@/lib/utils";
-import type { Database, ImportResolutionType } from "@/types/database";
+import type { Database } from "@/types/database";
 
 export type CategoryRow = { id: string; name: string; is_expense: boolean };
 
@@ -26,17 +26,6 @@ export type TxRow = Database["public"]["Tables"]["imported_transactions"]["Row"]
 
 export type SalaryQuestion = { id: string; month: string; currentPaise: number; statementPaise: number };
 
-const TYPE_LABELS: Record<ImportResolutionType, string> = {
-  pending: "Not sorted",
-  expense: "Expense",
-  investment_debit: "Investment",
-  investment: "Investment",
-  salary_credit: "Salary",
-  additional_credit: "Extra credit",
-  credit: "Extra credit",
-  own_transfer: "Own transfer",
-  ignore: "Leave out",
-};
 const TYPE_CHOICES: Record<TxRow["direction"], Sorted["type"][]> = {
   credit: ["salary_credit", "additional_credit", "own_transfer", "ignore"],
   debit: ["expense", "investment_debit", "own_transfer", "ignore"],
@@ -87,7 +76,6 @@ export function ImportReviewRow({
   const category = state ? state.category : row.resolved_category_name;
   const holdingId = state ? state.holdingId : row.holding_id;
   const detail = category ?? holdings.find((h) => h.id === holdingId)?.name;
-  const summary = detail ? `${TYPE_LABELS[type]} · ${detail}` : TYPE_LABELS[type];
   const accessText = rowAccessText(access, row.txn_date);
 
   return (
@@ -115,7 +103,7 @@ export function ImportReviewRow({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-zinc-600">
-            {changing && !locked ? null : <span>{summary}</span>}
+            {changing && !locked ? null : <span>{sortedAsText(type, detail)}</span>}
             {state?.chosen || !row.sorted?.reason ? null : <span className="text-zinc-500">{row.sorted.reason}</span>}
             {accessText ? (
               <Badge variant="muted" className="text-[10px] text-zinc-500">
@@ -168,7 +156,7 @@ export function ImportReviewRow({
                 <SelectContent>
                   {TYPE_CHOICES[row.direction].map((option) => (
                     <SelectItem key={option} value={option} className="text-xs">
-                      {TYPE_LABELS[option]}
+                      {ROW_TYPE_LABELS[option]}
                     </SelectItem>
                   ))}
                 </SelectContent>

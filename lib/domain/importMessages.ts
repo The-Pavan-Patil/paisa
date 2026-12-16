@@ -2,6 +2,24 @@ import type { StatementCheck } from "@/lib/domain/statementCheck";
 import type { CommitOutcome, SalaryResult } from "@/lib/domain/statementImportCommit";
 import { formatPaise } from "@/lib/money";
 import { formatDay, formatMonthLabel } from "@/lib/month";
+import type { ImportResolutionType } from "@/types/database";
+
+export const ROW_TYPE_LABELS: Record<ImportResolutionType, string> = {
+  pending: "Not sorted",
+  expense: "Expense",
+  investment_debit: "Investment",
+  investment: "Investment",
+  salary_credit: "Salary",
+  additional_credit: "Extra credit",
+  credit: "Extra credit",
+  own_transfer: "Own transfer",
+  ignore: "Leave out",
+};
+
+/** "Expense · Food". The detail is a category or a holding. */
+export function sortedAsText(type: ImportResolutionType, detail?: string | null): string {
+  return detail ? `${ROW_TYPE_LABELS[type]} · ${detail}` : ROW_TYPE_LABELS[type];
+}
 
 /** What the upload route returns. */
 export type UploadResult = {

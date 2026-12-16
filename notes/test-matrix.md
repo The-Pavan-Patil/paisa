@@ -7,6 +7,8 @@
 | Statement parsing, completeness check, row identity | Yes | Owner's real files (`PAISA_STATEMENTS`, local only): not run yet | — | — | Invented files only |
 | Upload, part saves, salary, undo, delete | Yes | Yes (Postgres) | — | Yes (Postgres) | Done |
 | Review sheet and history table | Rules only | — | — | — | Needs jsdom or Playwright |
+| Payees, well-known names, SIP matching, sorting | Yes | Owner's real files (`PAISA_STATEMENTS`, local only): not run yet | — | — | Invented rows only |
+| Holdings, remembered payees | Yes | Yes (Postgres) | — | Yes (Postgres) | Done |
 | Migrations over old data, go-live check | — | Yes (Postgres) | — | — | Done |
 | Reconciliation score | Yes | — | — | — | Done |
 | CSV export | Yes | — | — | — | Done |

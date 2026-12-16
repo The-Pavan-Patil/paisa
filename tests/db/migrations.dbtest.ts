@@ -55,16 +55,19 @@ describe("migrations on a fresh database", () => {
   });
 });
 
+/** Runs a go-live check. Each of its rows comes back as "section | item | detail". */
+async function runCheck(target: TestDb, file: string): Promise<string[]> {
+  const check = readFileSync(path.resolve(__dirname, "../../supabase/checks", file), "utf8");
+  // A read-only transaction fails on any write.
+  await target.admin(`begin read only;\n${check}\ncommit;`);
+  const query = check.replace(/^--.*$/gm, "").trim().replace(/;$/, "");
+  const rows = await target.admin<{ section: string; item: string; detail: string }>(query);
+  return rows.map((r) => `${r.section} | ${r.item} | ${r.detail}`);
+}
+
 describe("stage 1 go-live", () => {
   const STAGE_1 = "20261216";
-  const preflight = () => readFileSync(path.resolve(__dirname, "../../supabase/checks/stage1-preflight.sql"), "utf8");
-  const report = async (target: TestDb) => {
-    // A read-only transaction fails on any write.
-    await target.admin(`begin read only;\n${preflight()}\ncommit;`);
-    const query = preflight().replace(/^--.*$/gm, "").trim().replace(/;$/, "");
-    const rows = await target.admin<{ section: string; item: string; detail: string }>(query);
-    return rows.map((r) => `${r.section} | ${r.item} | ${r.detail}`);
-  };
+  const report = (target: TestDb) => runCheck(target, "stage1-preflight.sql");
 
   it("check reads a fresh database", async () => {
     const fresh = await createTestDb();
@@ -128,6 +131,67 @@ describe("stage 1 go-live", () => {
       const after = await report(old);
       expect(after).toContain("1 database | commit function | p_batch_id uuid, p_ids uuid[], p_salary_choices jsonb");
       expect(after.filter((r) => /^[2-5]/.test(r))).toEqual(before.filter((r) => /^[2-5]/.test(r)));
+    } finally {
+      await old.drop();
+    }
+  });
+});
+
+describe("stage 2A go-live", () => {
+  const report = (target: TestDb) => runCheck(target, "stage2a-preflight.sql");
+  const none = ["2 categories | users with both Transport and Travel | 0", "3 waiting rows | none | "];
+
+  it("check says that stage 1 is missing, applied, or already followed by stage 2A", async () => {
+    const target = await createTestDb({ migrationsBefore: "20261216" });
+    try {
+      const database = async () => (await report(target)).filter((r) => r.startsWith("1 "));
+      expect(await database()).toEqual(["1 database | stage 1 | MISSING", "1 database | stage 2A | not applied"]);
+      await target.migrateFrom("20261216");
+      expect(await database()).toEqual(["1 database | stage 1 | applied", "1 database | stage 2A | APPLIED"]);
+    } finally {
+      await target.drop();
+    }
+    const stage1 = await createTestDb({ migrationsBefore: "20261217" });
+    try {
+      expect(await report(stage1)).toEqual([
+        "1 database | stage 1 | applied",
+        "1 database | stage 2A | not applied",
+        ...none,
+        "4 investments | without a holding | 0, worth 0.00",
+      ]);
+    } finally {
+      await stage1.drop();
+    }
+  });
+
+  it("check counts what the owner has to know about, before and after the migrations", async () => {
+    const old = await createTestDb({ migrationsBefore: "20261217" });
+    try {
+      const [user, other] = [await old.createUser(), await old.createUser()];
+      const batch = "00000000-0000-4000-8000-000000000002";
+      const row = (amount: number, type: string, status = "pending") =>
+        `('${batch}', '${user}', gen_random_uuid()::text, '2026-12-01', ${amount}, 'debit', '${type}', '${status}')`;
+      await old.exec(
+        user,
+        `insert into public.categories (user_id, name, is_expense) values ('${user}', 'Travel', true) on conflict do nothing;
+         insert into public.categories (user_id, name, is_expense) values ('${user}', 'transport', true) on conflict do nothing;
+         insert into public.import_batches (id, user_id, source_provider, status) values ('${batch}', '${user}', 'hdfc_xls', 'reviewing');
+         insert into public.imported_transactions
+           (batch_id, user_id, upstream_txn_id, txn_date, amount_paise, direction, resolution_type, review_status)
+         values ${[row(100, "expense"), row(200, "expense"), row(300, "investment_debit"), row(400, "expense", "imported")].join(", ")};
+         insert into public.investment_entries (user_id, month, kind, amount_paise) values ('${user}', '2026-12-01', 'other', 500050)`,
+      );
+      await old.exec(other, `insert into public.categories (user_id, name, is_expense) values ('${other}', 'Pets', true)`);
+
+      const expected = [
+        "2 categories | users with both Transport and Travel | 1",
+        "3 waiting rows | expense | 2",
+        "3 waiting rows | investment_debit | 1",
+        "4 investments | without a holding | 1, worth 5000.50",
+      ];
+      expect((await report(old)).slice(2)).toEqual(expected);
+      await old.migrateFrom("20261217");
+      expect((await report(old)).slice(2)).toEqual(expected);
     } finally {
       await old.drop();
     }

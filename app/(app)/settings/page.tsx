@@ -5,7 +5,9 @@ import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { updateDefaultSalaryTemplate, updateEmployerName, updateUserName } from "@/app/actions/profile";
 import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
+import { RememberedPayees } from "@/components/settings/RememberedPayees";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
+import { loadRememberedPayees } from "@/lib/queries/payeeChoices";
 import { monthKeyFromDate } from "@/lib/month";
 import Link from "next/link";
 import type { Database } from "@/types/database";
@@ -22,13 +24,14 @@ export default async function SettingsPage() {
   }
   const supabase = await getSupabaseServer();
 
-  const [{ data: profileRaw }, closedMonths] = await Promise.all([
+  const [{ data: profileRaw }, closedMonths, payees] = await Promise.all([
     supabase
       .from("profiles")
       .select("id, email, full_name, employer_name, default_salary_paise")
       .eq("id", user.id)
       .maybeSingle(),
     loadClosedMonths(supabase, user.id),
+    loadRememberedPayees(supabase, user.id),
   ]);
   const profile = profileRaw as ProfileRow | null;
 
@@ -82,6 +85,15 @@ export default async function SettingsPage() {
             </SubmitButton>
             <p className="text-xs text-zinc-500">Used to classify NEFT / IMPS / UPI credits as salary when the text matches.</p>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Remembered payees</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <RememberedPayees payees={payees} />
         </CardContent>
       </Card>
 
