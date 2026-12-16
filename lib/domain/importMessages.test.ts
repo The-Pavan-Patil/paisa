@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { statementCheckText, uploadSummaryText, type UploadResult } from "./importMessages";
+import {
+  batchPeriodText,
+  salaryQuestionText,
+  saveResultText,
+  statementCheckText,
+  uploadSummaryText,
+  type UploadResult,
+} from "./importMessages";
 
 const result: UploadResult = {
   batchId: "b1",
@@ -65,5 +72,49 @@ describe("statementCheckText", () => {
     expect(statementCheckText({ status: "unknown" })).toBe(
       "Paisa could not check this file for missing rows, because it has no summary.",
     );
+  });
+});
+
+describe("saveResultText", () => {
+  const saved = { status: "saved", saved: 41, leftOut: 3, waiting: 12, salary: [] } as const;
+  const withSalary = (outcome: "set" | "confirmed" | "kept" | "updated" | "extra_credit") =>
+    saveResultText({ ...saved, saved: 1, leftOut: 0, waiting: 0, salary: [{ month: "2026-11", outcome }] });
+
+  it("counts what was saved, left out and still waiting", () => {
+    expect(saveResultText({ ...saved, salary: [{ month: "2026-11", outcome: "confirmed" }] })).toBe(
+      "41 rows saved, 3 left out. 12 still waiting. Salary for November 2026 matches the statement.",
+    );
+  });
+
+  it("leaves out what did not happen", () => {
+    expect(saveResultText({ ...saved, saved: 0, waiting: 0, salary: [] })).toBe("3 rows left out.");
+    expect(saveResultText({ ...saved, saved: 0, leftOut: 0, waiting: 0, salary: [] })).toBe("Nothing new to save.");
+  });
+
+  it("says what happened to the salary", () => {
+    expect(withSalary("extra_credit")).toBe(
+      "1 row saved. November 2026 already has a salary, so the second one was added as extra credit.",
+    );
+    expect(withSalary("set")).toBe("1 row saved. Salary for November 2026 was set from the statement.");
+    expect(withSalary("updated")).toBe("1 row saved. Salary for November 2026 was changed to the statement's amount.");
+    expect(withSalary("kept")).toBe("1 row saved. Your salary for November 2026 was kept.");
+  });
+});
+
+describe("salaryQuestionText", () => {
+  it("shows both amounts", () => {
+    expect(salaryQuestionText({ month: "2026-11", currentPaise: 8_200_000, statementPaise: 8_500_000 })).toBe(
+      "Your salary for November 2026 is ₹82,000. The statement shows ₹85,000.",
+    );
+  });
+});
+
+describe("batchPeriodText", () => {
+  it("shows the statement's dates, or the old month when there are none", () => {
+    expect(batchPeriodText({ statement_from: "2026-11-01", statement_to: "2026-11-30", month: "2026-12-01" })).toBe(
+      "1 Nov to 30 Nov 2026",
+    );
+    expect(batchPeriodText({ statement_from: null, statement_to: null, month: "2026-10-01" })).toBe("October 2026");
+    expect(batchPeriodText({ statement_from: null, statement_to: null, month: null })).toBe("—");
   });
 });

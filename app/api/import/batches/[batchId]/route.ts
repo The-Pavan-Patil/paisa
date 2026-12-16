@@ -3,8 +3,9 @@ import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Database } from "@/types/database";
-import { badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
+import { apiError, badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
 import { undoResponse } from "@/lib/http/undo-response";
+import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { mergeFundName } from "@/lib/domain/stagingMeta";
 
 type ImportedTxnUpdate = Database["public"]["Tables"]["imported_transactions"]["Update"];
@@ -13,7 +14,6 @@ const idSchema = z.string().uuid();
 
 const patchItemSchema = z.object({
   id: z.string().uuid(),
-  review_status: z.enum(["pending", "imported", "skipped", "duplicate", "ignored"]).optional(),
   resolved_type: z
     .enum([
       "pending",
@@ -76,7 +76,12 @@ export async function GET(_req: Request, ctx: { params: Promise<{ batchId: strin
     .eq("user_id", user.id)
     .order("name", { ascending: true });
 
-  return NextResponse.json({ batch, transactions: txs ?? [], categories: categories ?? [] });
+  try {
+    const closedMonths = await loadClosedMonths(supabase, user.id);
+    return NextResponse.json({ batch, transactions: txs ?? [], categories: categories ?? [], closedMonths });
+  } catch (e) {
+    return serverError(e instanceof Error ? e.message : "Could not load closed months", { code: "locks_query_failed" });
+  }
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: string }> }) {
@@ -114,21 +119,32 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
     });
   }
 
+  // Only waiting rows can change. Checked for the whole request first, so it is all or nothing.
+  const ids = parsed.data.map((item) => item.id);
+  const { data: rows, error: rowsErr } = await supabase
+    .from("imported_transactions")
+    .select("id, staging_meta")
+    .eq("batch_id", parsedId.data)
+    .eq("user_id", user.id)
+    .eq("review_status", "pending")
+    .in("id", ids);
+  if (rowsErr) {
+    return serverError(rowsErr.message, { code: "tx_query_failed" });
+  }
+  const metaById = new Map((rows ?? []).map((r) => [r.id, r.staging_meta]));
+  const notEditable = (missing: string[]) =>
+    apiError("Some rows can no longer be changed. Reload and try again.", 409, {
+      code: "row_not_editable",
+      details: { ids: missing },
+    });
+  const missing = ids.filter((id) => !metaById.has(id));
+  if (missing.length) {
+    return notEditable(missing);
+  }
+
   const updated: unknown[] = [];
-
   for (const item of parsed.data) {
-    const { data: row } = await supabase
-      .from("imported_transactions")
-      .select("staging_meta")
-      .eq("id", item.id)
-      .eq("batch_id", parsedId.data)
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    if (!row) continue;
-
-    const patch: ImportedTxnUpdate = { staging_meta: mergeFundName(row.staging_meta, item.fund_name) };
-    if (item.review_status !== undefined) patch.review_status = item.review_status;
+    const patch: ImportedTxnUpdate = { staging_meta: mergeFundName(metaById.get(item.id), item.fund_name) };
     if (item.resolved_type !== undefined) patch.resolution_type = item.resolved_type;
     if (item.resolved_category !== undefined) patch.resolved_category_name = item.resolved_category;
 
@@ -138,10 +154,17 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
       .eq("id", item.id)
       .eq("batch_id", parsedId.data)
       .eq("user_id", user.id)
+      .eq("review_status", "pending")
       .select("*")
       .maybeSingle();
 
-    if (!error && up) updated.push(up);
+    if (error) {
+      return serverError(error.message, { code: "tx_update_failed" });
+    }
+    if (!up) {
+      return notEditable([item.id]); // saved by another tab a moment ago
+    }
+    updated.push(up);
   }
 
   return NextResponse.json({ transactions: updated });

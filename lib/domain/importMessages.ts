@@ -1,5 +1,7 @@
 import type { StatementCheck } from "@/lib/domain/statementCheck";
+import type { CommitOutcome, SalaryOutcome } from "@/lib/domain/statementImportCommit";
 import { formatPaise } from "@/lib/money";
+import { formatMonthLabel } from "@/lib/month";
 
 /** What the upload route returns. */
 export type UploadResult = {
@@ -57,4 +59,46 @@ export function statementCheckText(c: StatementCheck): string | null {
     parts.push(`The balances differ by ${formatPaise(Math.abs(c.differencePaise))}.`);
   }
   return parts.join(" ");
+}
+
+function salaryOutcomeText(s: { month: string; outcome: SalaryOutcome }): string {
+  const month = formatMonthLabel(s.month);
+  switch (s.outcome) {
+    case "set":
+      return `Salary for ${month} was set from the statement.`;
+    case "confirmed":
+      return `Salary for ${month} matches the statement.`;
+    case "kept":
+      return `Your salary for ${month} was kept.`;
+    case "updated":
+      return `Salary for ${month} was changed to the statement's amount.`;
+    case "extra_credit":
+      return `${month} already has a salary, so the second one was added as extra credit.`;
+  }
+}
+
+/** Shown after a save. */
+export function saveResultText(o: Extract<CommitOutcome, { status: "saved" }>): string {
+  const parts: string[] = [];
+  if (o.saved && o.leftOut) parts.push(`${rowsText(o.saved)} saved, ${o.leftOut} left out.`);
+  else if (o.saved) parts.push(`${rowsText(o.saved)} saved.`);
+  else if (o.leftOut) parts.push(`${rowsText(o.leftOut)} left out.`);
+  else parts.push("Nothing new to save.");
+  if (o.waiting) parts.push(`${o.waiting} still waiting.`);
+  return [...parts, ...o.salary.map(salaryOutcomeText)].join(" ");
+}
+
+/** Asked on a salary row when the month's salary is set to another amount. */
+export function salaryQuestionText(q: { month: string; currentPaise: number; statementPaise: number }): string {
+  return `Your salary for ${formatMonthLabel(q.month)} is ${formatPaise(q.currentPaise)}. The statement shows ${formatPaise(q.statementPaise)}.`;
+}
+
+/** The dates an upload covers. Uploads from before statements had dates show the month picked for them. */
+export function batchPeriodText(b: {
+  statement_from: string | null;
+  statement_to: string | null;
+  month: string | null;
+}): string {
+  if (b.statement_from && b.statement_to) return dateRangeText(b.statement_from, b.statement_to);
+  return b.month ? formatMonthLabel(b.month.slice(0, 7)) : "—";
 }
