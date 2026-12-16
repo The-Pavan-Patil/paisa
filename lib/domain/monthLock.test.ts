@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closedMonthFromError, closedMonthMessage, ledgerErrorMessage } from "./monthLock";
+import { closedMonthFromError, closedMonthMessage, ledgerErrorMessage, reopenPreviewText } from "./monthLock";
 
 describe("closedMonthFromError", () => {
   it("finds the month in the database error", () => {
@@ -22,5 +22,22 @@ describe("messages", () => {
 
   it("keep the database message for any other error", () => {
     expect(ledgerErrorMessage({ message: "connection lost" })).toBe("connection lost");
+  });
+});
+
+describe("reopenPreviewText", () => {
+  it("names the one month that reopens", () => {
+    expect(reopenPreviewText(["2026-10"])).toBe(
+      "This reopens October 2026. Its carry-forward is worked out again when you close it.",
+    );
+  });
+
+  it("names every later month that reopens with it", () => {
+    expect(reopenPreviewText(["2026-10", "2026-11"])).toBe(
+      "This reopens October 2026 and November 2026. Their carry-forward is worked out again when you close them.",
+    );
+    expect(reopenPreviewText(["2026-10", "2026-11", "2026-12"])).toBe(
+      "This reopens October 2026, November 2026 and December 2026. Their carry-forward is worked out again when you close them.",
+    );
   });
 });

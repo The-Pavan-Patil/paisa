@@ -4,7 +4,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { updateDefaultSalaryTemplate, updateEmployerName, updateUserName } from "@/app/actions/profile";
-import { reopenMonthConfirmedForm } from "@/app/actions/monthLifecycle";
+import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
+import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { monthKeyFromDate } from "@/lib/month";
 import Link from "next/link";
 import type { Database } from "@/types/database";
@@ -21,11 +22,14 @@ export default async function SettingsPage() {
   }
   const supabase = await getSupabaseServer();
 
-  const { data: profileRaw } = await supabase
-    .from("profiles")
-    .select("id, email, full_name, employer_name, default_salary_paise")
-    .eq("id", user.id)
-    .maybeSingle();
+  const [{ data: profileRaw }, closedMonths] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("id, email, full_name, employer_name, default_salary_paise")
+      .eq("id", user.id)
+      .maybeSingle(),
+    loadClosedMonths(supabase, user.id),
+  ]);
   const profile = profileRaw as ProfileRow | null;
 
   return (
@@ -135,20 +139,10 @@ export default async function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Danger zone</CardTitle>
+          <CardTitle>Reopen a month</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2 text-xs text-zinc-700">
-          <p>Reopening a month deletes carry-forward for that origin and removes the month lock.</p>
-          <form action={reopenMonthConfirmedForm} className="space-y-2">
-            <Label htmlFor="reopenMonth">Month (YYYY-MM)</Label>
-            <Input id="reopenMonth" name="month" defaultValue={monthKeyFromDate(new Date())} required />
-            <SubmitButton size="sm" variant="outline" pendingLabel="Reopening…">
-              Reopen month (confirm)
-            </SubmitButton>
-          </form>
-          <p className="text-xs text-zinc-500">
-            For a safer flow, call `GET /api/months/[month]/reopen?preview=1` before POSTing with confirm.
-          </p>
+        <CardContent>
+          <ReopenMonthPanel closedMonths={closedMonths} />
         </CardContent>
       </Card>
     </div>

@@ -28,3 +28,13 @@ export async function loadClosedMonths(supabase: DbClient, userId: string): Prom
   }
   return (data ?? []).map((row) => row.month.slice(0, 7));
 }
+
+/** What a reopen will do, for the owner to read before confirming. */
+export function reopenPreviewText(months: string[]): string {
+  const labels = months.map(formatMonthLabel);
+  const last = labels.pop() ?? "";
+  if (!labels.length) {
+    return `This reopens ${last}. Its carry-forward is worked out again when you close it.`;
+  }
+  return `This reopens ${labels.join(", ")} and ${last}. Their carry-forward is worked out again when you close them.`;
+}

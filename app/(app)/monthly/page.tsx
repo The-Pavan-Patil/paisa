@@ -1,6 +1,7 @@
 import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
-import { monthKeyFromDate } from "@/lib/month";
+import { loadClosedMonths } from "@/lib/domain/monthLock";
+import { formatMonthLabel, monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import Link from "next/link";
+import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
 import { MonthlyBankImportButton } from "@/components/import/MonthlyBankImportButton";
 import {
   submitCloseMonthForm,
@@ -32,8 +34,12 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
   }
   const supabase = await getSupabaseServer();
 
-  const bundle = await loadMonthSummaryBundle(supabase, { userId: user.id, month });
+  const [bundle, closedMonths] = await Promise.all([
+    loadMonthSummaryBundle(supabase, { userId: user.id, month }),
+    loadClosedMonths(supabase, user.id),
+  ]);
   const s = bundle.summary;
+  const closed = closedMonths.includes(month);
 
   return (
     <div className="space-y-4">
@@ -88,31 +94,42 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         </Link>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Salary & credits</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
-          <form action={submitSalaryForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-            <input type="hidden" name="month" value={month} />
-            <div className="text-xs font-medium">Set salary (INR)</div>
-            <Input name="rupees" type="number" step="0.01" placeholder="e.g. 85000" required />
-            <SubmitButton size="sm" pendingLabel="Saving…">
-              Save salary
-            </SubmitButton>
-          </form>
+      {closed ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>{formatMonthLabel(month)} is closed.</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ReopenMonthPanel key={month} closedMonths={closedMonths} initialMonth={month} />
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Salary & credits</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 md:grid-cols-2">
+            <form action={submitSalaryForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+              <input type="hidden" name="month" value={month} />
+              <div className="text-xs font-medium">Set salary (INR)</div>
+              <Input name="rupees" type="number" step="0.01" placeholder="e.g. 85000" required />
+              <SubmitButton size="sm" pendingLabel="Saving…">
+                Save salary
+              </SubmitButton>
+            </form>
 
-          <form action={submitCreditForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-            <input type="hidden" name="month" value={month} />
-            <div className="text-xs font-medium">Add credit (INR)</div>
-            <Input name="rupees" type="number" step="0.01" required />
-            <Input name="description" placeholder="Bonus, reimbursement…" />
-            <SubmitButton size="sm" variant="outline" pendingLabel="Adding…">
-              Add credit
-            </SubmitButton>
-          </form>
-        </CardContent>
-      </Card>
+            <form action={submitCreditForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+              <input type="hidden" name="month" value={month} />
+              <div className="text-xs font-medium">Add credit (INR)</div>
+              <Input name="rupees" type="number" step="0.01" required />
+              <Input name="description" placeholder="Bonus, reimbursement…" />
+              <SubmitButton size="sm" variant="outline" pendingLabel="Adding…">
+                Add credit
+              </SubmitButton>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       <Tabs defaultValue="investments">
         <TabsList>
@@ -121,43 +138,45 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         </TabsList>
 
         <TabsContent value="investments" className="space-y-3">
-          <form action={submitInvestmentForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-            <input type="hidden" name="month" value={month} />
-            <div className="grid gap-2 md:grid-cols-2">
-              <div className="space-y-1">
-                <Label>Amount (INR)</Label>
-                <Input name="rupees" type="number" step="0.01" required />
+          {closed ? null : (
+            <form action={submitInvestmentForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+              <input type="hidden" name="month" value={month} />
+              <div className="grid gap-2 md:grid-cols-2">
+                <div className="space-y-1">
+                  <Label>Amount (INR)</Label>
+                  <Input name="rupees" type="number" step="0.01" required />
+                </div>
+                <div className="space-y-1">
+                  <Label>Kind</Label>
+                  <select
+                    name="kind"
+                    className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm"
+                    defaultValue="mutual_fund"
+                  >
+                    <option value="mutual_fund">Mutual fund</option>
+                    <option value="gold">Gold</option>
+                    <option value="fd">FD</option>
+                    <option value="stock">Stock</option>
+                    <option value="ppf">PPF</option>
+                    <option value="nps">NPS</option>
+                    <option value="cash_carry_forward">Cash carry-forward</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div className="space-y-1 md:col-span-2">
+                  <Label>Account / source</Label>
+                  <Input name="account" placeholder="Zerodha, Groww, bank…" required />
+                </div>
+                <div className="space-y-1 md:col-span-2">
+                  <Label>Scheme code (optional)</Label>
+                  <Input name="scheme" placeholder="mfapi.in scheme code" />
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label>Kind</Label>
-                <select
-                  name="kind"
-                  className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm"
-                  defaultValue="mutual_fund"
-                >
-                  <option value="mutual_fund">Mutual fund</option>
-                  <option value="gold">Gold</option>
-                  <option value="fd">FD</option>
-                  <option value="stock">Stock</option>
-                  <option value="ppf">PPF</option>
-                  <option value="nps">NPS</option>
-                  <option value="cash_carry_forward">Cash carry-forward</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-              <div className="space-y-1 md:col-span-2">
-                <Label>Account / source</Label>
-                <Input name="account" placeholder="Zerodha, Groww, bank…" required />
-              </div>
-              <div className="space-y-1 md:col-span-2">
-                <Label>Scheme code (optional)</Label>
-                <Input name="scheme" placeholder="mfapi.in scheme code" />
-              </div>
-            </div>
-            <SubmitButton size="sm" pendingLabel="Adding…">
-              Add investment
-            </SubmitButton>
-          </form>
+              <SubmitButton size="sm" pendingLabel="Adding…">
+                Add investment
+              </SubmitButton>
+            </form>
+          )}
 
           <Table>
             <TableHeader>
@@ -182,32 +201,34 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         </TabsContent>
 
         <TabsContent value="expenses" className="space-y-3">
-          <form action={submitExpenseForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-            <input type="hidden" name="month" value={month} />
-            <div className="grid gap-2 md:grid-cols-2">
-              <div className="space-y-1">
-                <Label>Amount (INR)</Label>
-                <Input name="rupees" type="number" step="0.01" required />
+          {closed ? null : (
+            <form action={submitExpenseForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+              <input type="hidden" name="month" value={month} />
+              <div className="grid gap-2 md:grid-cols-2">
+                <div className="space-y-1">
+                  <Label>Amount (INR)</Label>
+                  <Input name="rupees" type="number" step="0.01" required />
+                </div>
+                <div className="space-y-1">
+                  <Label>Category</Label>
+                  <select name="categoryId" className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm" required>
+                    {bundle.categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1 md:col-span-2">
+                  <Label>Merchant</Label>
+                  <Input name="merchant" placeholder="Optional" />
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label>Category</Label>
-                <select name="categoryId" className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm" required>
-                  {bundle.categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1 md:col-span-2">
-                <Label>Merchant</Label>
-                <Input name="merchant" placeholder="Optional" />
-              </div>
-            </div>
-            <SubmitButton size="sm" pendingLabel="Adding…">
-              Add expense
-            </SubmitButton>
-          </form>
+              <SubmitButton size="sm" pendingLabel="Adding…">
+                Add expense
+              </SubmitButton>
+            </form>
+          )}
 
           <Table>
             <TableHeader>
@@ -234,20 +255,22 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         </TabsContent>
       </Tabs>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Month close</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2 text-xs text-zinc-600">
-          <p>Closing generates carry-forward into the next month and locks this month.</p>
-          <form action={submitCloseMonthForm}>
-            <input type="hidden" name="month" value={month} />
-            <SubmitButton variant="outline" size="sm" pendingLabel="Closing…">
-              Close month
-            </SubmitButton>
-          </form>
-        </CardContent>
-      </Card>
+      {closed ? null : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Month close</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs text-zinc-600">
+            <p>Closing generates carry-forward into the next month and locks this month.</p>
+            <form action={submitCloseMonthForm}>
+              <input type="hidden" name="month" value={month} />
+              <SubmitButton variant="outline" size="sm" pendingLabel="Closing…">
+                Close month
+              </SubmitButton>
+            </form>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
