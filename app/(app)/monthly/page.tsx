@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import Link from "next/link";
+import { LedgerForm } from "@/components/month/LedgerForm";
 import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
 import { MonthlyBankImportButton } from "@/components/import/MonthlyBankImportButton";
 import {
@@ -109,16 +110,16 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
             <CardTitle>Salary & credits</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
-            <form action={submitSalaryForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+            <LedgerForm action={submitSalaryForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
               <input type="hidden" name="month" value={month} />
               <div className="text-xs font-medium">Set salary (INR)</div>
               <Input name="rupees" type="number" step="0.01" placeholder="e.g. 85000" required />
               <SubmitButton size="sm" pendingLabel="Saving…">
                 Save salary
               </SubmitButton>
-            </form>
+            </LedgerForm>
 
-            <form action={submitCreditForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+            <LedgerForm action={submitCreditForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
               <input type="hidden" name="month" value={month} />
               <div className="text-xs font-medium">Add credit (INR)</div>
               <Input name="rupees" type="number" step="0.01" required />
@@ -126,7 +127,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
               <SubmitButton size="sm" variant="outline" pendingLabel="Adding…">
                 Add credit
               </SubmitButton>
-            </form>
+            </LedgerForm>
           </CardContent>
         </Card>
       )}
@@ -139,7 +140,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
 
         <TabsContent value="investments" className="space-y-3">
           {closed ? null : (
-            <form action={submitInvestmentForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+            <LedgerForm action={submitInvestmentForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
               <input type="hidden" name="month" value={month} />
               <div className="grid gap-2 md:grid-cols-2">
                 <div className="space-y-1">
@@ -175,7 +176,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
               <SubmitButton size="sm" pendingLabel="Adding…">
                 Add investment
               </SubmitButton>
-            </form>
+            </LedgerForm>
           )}
 
           <Table>
@@ -202,7 +203,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
 
         <TabsContent value="expenses" className="space-y-3">
           {closed ? null : (
-            <form action={submitExpenseForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+            <LedgerForm action={submitExpenseForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
               <input type="hidden" name="month" value={month} />
               <div className="grid gap-2 md:grid-cols-2">
                 <div className="space-y-1">
@@ -227,7 +228,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
               <SubmitButton size="sm" pendingLabel="Adding…">
                 Add expense
               </SubmitButton>
-            </form>
+            </LedgerForm>
           )}
 
           <Table>
@@ -262,12 +263,12 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
           </CardHeader>
           <CardContent className="space-y-2 text-xs text-zinc-600">
             <p>Closing generates carry-forward into the next month and locks this month.</p>
-            <form action={submitCloseMonthForm}>
+            <LedgerForm action={submitCloseMonthForm}>
               <input type="hidden" name="month" value={month} />
               <SubmitButton variant="outline" size="sm" pendingLabel="Closing…">
                 Close month
               </SubmitButton>
-            </form>
+            </LedgerForm>
           </CardContent>
         </Card>
       )}

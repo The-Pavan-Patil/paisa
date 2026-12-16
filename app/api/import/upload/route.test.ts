@@ -4,11 +4,13 @@ import { buildHdfcWorkbook, DECEMBER } from "@/lib/parsers/__tests__/hdfc-fixtur
 
 const stubs = vi.hoisted(() => {
   const tables: Record<string, unknown> = {};
+  const failing = new Set<string>();
   const rpc = vi.fn();
   // A query is whatever chain of filters the route uses, ending in an await.
-  const query = (data: unknown) => {
+  const query = (table: string) => {
+    const result = failing.has(table) ? { data: null, error: { message: "connection lost" } } : { data: tables[table], error: null };
     const q: Record<string, unknown> = {
-      then: (resolve: (r: unknown) => unknown) => Promise.resolve({ data, error: null }).then(resolve),
+      then: (resolve: (r: unknown) => unknown) => Promise.resolve(result).then(resolve),
     };
     for (const m of ["select", "eq", "gte", "lte", "maybeSingle"]) q[m] = () => q;
     return q;
@@ -16,12 +18,12 @@ const stubs = vi.hoisted(() => {
   const supabase = {
     from: (table: string) => {
       if (!(table in tables)) throw new Error(`unexpected table ${table}`);
-      return query(tables[table]);
+      return query(table);
     },
     rpc,
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u1" } } }) },
   };
-  return { tables, rpc, supabase };
+  return { tables, failing, rpc, supabase };
 });
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn().mockResolvedValue(stubs.supabase) }));
@@ -39,12 +41,22 @@ const december = { opening: 100000, from: "01/12/2026", to: "31/12/2026" };
 
 beforeEach(() => {
   stubs.rpc.mockReset();
+  stubs.failing.clear();
   stubs.tables.profiles = { employer_name: null, default_salary_paise: null };
   stubs.tables.categories = [{ id: "cat-1", name: "Shopping" }];
   stubs.tables.monthly_salary = [{ month: "2026-12-01", amount_paise: 8_500_000 }];
 });
 
 describe("POST /api/import/upload", () => {
+  // Without these the salary row would be staged as a plain credit, and salary would count twice.
+  it.each(["profiles", "monthly_salary", "categories"])("stores nothing when %s cannot be read", async (table) => {
+    stubs.failing.add(table);
+    const { status, json } = await upload(buildHdfcWorkbook({ ...december, txns: DECEMBER }));
+    expect(status).toBe(500);
+    expect(json.error).toEqual({ code: "lookup_failed", message: "connection lost" });
+    expect(stubs.rpc).not.toHaveBeenCalled();
+  });
+
   it("stages a good file once and reports what it found", async () => {
     stubs.rpc.mockResolvedValue({
       data: { batch_id: "b2", total: 15, new: 3, repeats: 12, waiting: [{ batch_id: "b1", rows: 12 }] },

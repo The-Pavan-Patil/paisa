@@ -164,37 +164,49 @@ export async function closeMonthAction(month: string) {
   revalidatePath("/dashboard");
 }
 
-export async function submitSalaryForm(formData: FormData) {
-  const month = String(formData.get("month") ?? "");
-  const rupees = Number(formData.get("rupees"));
-  await upsertSalary(month, rupees);
+/** What a form shows after a submit. Returned, not thrown: a production build hides a thrown message. */
+export type FormResult = { error: string | null };
+
+async function formResult(save: () => Promise<void>): Promise<FormResult> {
+  try {
+    await save();
+    return { error: null };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not save" };
+  }
 }
 
-export async function submitCreditForm(formData: FormData) {
+export async function submitSalaryForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
+  const month = String(formData.get("month") ?? "");
+  const rupees = Number(formData.get("rupees"));
+  return formResult(() => upsertSalary(month, rupees));
+}
+
+export async function submitCreditForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
   const month = String(formData.get("month") ?? "");
   const rupees = Number(formData.get("rupees"));
   const description = String(formData.get("description") ?? "");
-  await addCredit(month, rupees, description);
+  return formResult(() => addCredit(month, rupees, description));
 }
 
-export async function submitExpenseForm(formData: FormData) {
+export async function submitExpenseForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
   const month = String(formData.get("month") ?? "");
   const rupees = Number(formData.get("rupees"));
   const merchant = String(formData.get("merchant") ?? "");
   const categoryId = String(formData.get("categoryId") ?? "");
-  await addExpense(month, rupees, merchant, categoryId);
+  return formResult(() => addExpense(month, rupees, merchant, categoryId));
 }
 
-export async function submitInvestmentForm(formData: FormData) {
+export async function submitInvestmentForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
   const month = String(formData.get("month") ?? "");
   const rupees = Number(formData.get("rupees"));
   const kind = String(formData.get("kind") ?? "other") as InvestmentKind;
   const account = String(formData.get("account") ?? "");
   const scheme = formData.get("scheme") ? String(formData.get("scheme")) : undefined;
-  await addInvestment(month, rupees, kind, account, scheme);
+  return formResult(() => addInvestment(month, rupees, kind, account, scheme));
 }
 
-export async function submitCloseMonthForm(formData: FormData) {
+export async function submitCloseMonthForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
   const month = String(formData.get("month") ?? "");
-  await closeMonthAction(month);
+  return formResult(() => closeMonthAction(month));
 }

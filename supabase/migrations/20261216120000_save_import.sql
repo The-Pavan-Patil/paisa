@@ -1,6 +1,8 @@
 -- Saving reviewed statement rows. Everything is checked first; then the ledger entries, the rows, the
 -- batch and the audit event are written together, or nothing is. Rows go to the month of their own date,
 -- an upload can be saved in parts, and a salary row confirms a salary that is already set.
+--
+-- p_salary_choices answers `salary_choice_needed`, by row id: keep, use_statement or extra_credit.
 
 begin;
 
@@ -26,8 +28,11 @@ declare
   v_row            record;
   v_outcome        text;
   v_month          date;
-  v_has_salary     boolean;
+  v_choice         text;
+  v_held_id        uuid;           -- the saved row that is this month's salary, if a save before this one has it
+  v_held_paise     bigint;         -- its amount, or that of the row this save has picked so far
   v_plan           jsonb := '{}';  -- salary row id → outcome, or 'undecided'
+  v_moves          jsonb := '{}';  -- salary row id → the saved row it replaces, which becomes extra credit
   v_salary         jsonb := '[]';
   v_saved          int := 0;
   v_left_out       int := 0;
@@ -39,11 +44,14 @@ declare
   v_table          text;
   v_entry_id       uuid;
   v_previous       bigint;
+  v_moved          bigint;
   v_meta           jsonb;
 begin
   -- region checks: nothing is written until all of them pass
 
-  -- A second save of the same upload waits here, then finds its rows already saved.
+  -- Saves, uploads, undos and deletes of one user run one after the other: a salary row depends on every
+  -- other upload. A second save of the same upload waits here, then finds its rows already saved.
+  perform pg_advisory_xact_lock(hashtextextended('statement_import:' || v_uid::text, 0));
   perform 1 from public.import_batches where id = p_batch_id and user_id = v_uid for update;
 
   select jsonb_agg(x.id) into v_missing
@@ -56,44 +64,65 @@ begin
     return jsonb_build_object('status', 'rows_not_found', 'ids', v_missing);
   end if;
 
-  -- One salary per month. The row that equals the set salary is taken first, then the largest; any other
-  -- salary row of that month is extra credit.
+  -- One bank row per month is the salary, and every other salary row is extra credit, however many uploads
+  -- they come in. The row that equals the owner's own figure wins, then the largest. A figure that only came
+  -- from a statement row is not the owner's own, so a larger row can still replace it.
   for v_row in
-    select t.id, t.amount_paise, m.month, s.amount_paise as set_paise
+    select t.id, t.amount_paise, m.month, s.amount_paise as set_paise,
+           h.id as held_id, h.amount_paise as held_paise, o.own_paise
     from public.imported_transactions t
     cross join lateral (select date_trunc('month', t.txn_date::timestamp)::date as month) m
     left join public.monthly_salary s on s.user_id = v_uid and s.month = m.month
+    left join lateral (
+      select x.id, x.amount_paise, coalesce(x.staging_meta ->> 'salary_outcome', 'set') = 'set' as set_it
+      from public.imported_transactions x
+      left join public.monthly_salary xs
+        on x.linked_table = 'monthly_salary' and xs.id = x.linked_row_id and xs.user_id = v_uid
+      where x.user_id = v_uid and x.review_status = 'imported'
+        and (
+          (x.staging_meta ->> 'salary_outcome' in ('set', 'confirmed', 'kept', 'updated')
+           and date_trunc('month', x.txn_date::timestamp)::date = m.month)
+          -- Saved before outcomes were stored, and perhaps filed under another month than its date.
+          or (x.staging_meta ->> 'salary_outcome' is null and xs.month = m.month)
+        )
+      order by x.amount_paise desc
+      limit 1
+    ) h on true
+    cross join lateral (
+      select case when h.set_it and h.amount_paise = s.amount_paise then null else s.amount_paise end as own_paise
+    ) o
     where t.batch_id = p_batch_id and t.user_id = v_uid and t.id = any (p_ids)
       and t.review_status = 'pending' and t.resolution_type = 'salary_credit' and t.direction = 'credit'
-    order by m.month, (t.amount_paise is not distinct from s.amount_paise) desc, t.amount_paise desc, t.txn_date, t.id
+    order by m.month, (t.amount_paise is not distinct from o.own_paise) desc, t.amount_paise desc, t.txn_date, t.id
   loop
     if v_month is distinct from v_row.month then
-      v_month := v_row.month;
-      select exists (
-        select 1
-        from public.imported_transactions t
-        left join public.monthly_salary s
-          on t.linked_table = 'monthly_salary' and s.id = t.linked_row_id and s.user_id = v_uid
-        where t.user_id = v_uid and t.review_status = 'imported'
-          and (
-            (t.staging_meta ->> 'salary_outcome' in ('set', 'confirmed', 'kept', 'updated')
-             and date_trunc('month', t.txn_date::timestamp)::date = v_month)
-            -- Saved before outcomes were stored, and perhaps filed under another month than its date.
-            or (t.staging_meta ->> 'salary_outcome' is null and s.month = v_month)
-          )
-      ) into v_has_salary;
+      v_month      := v_row.month;
+      v_held_id    := v_row.held_id;
+      v_held_paise := v_row.held_paise;
     end if;
 
+    v_choice  := p_salary_choices ->> v_row.id::text;
     v_outcome := case
-      when v_has_salary then 'extra_credit'
+      when v_held_paise is not null
+        and (v_held_paise is not distinct from v_row.own_paise, v_held_paise)
+            >= (v_row.amount_paise is not distinct from v_row.own_paise, v_row.amount_paise) then 'extra_credit'
       when v_row.set_paise is null then 'set'
       when v_row.set_paise = v_row.amount_paise then 'confirmed'
-      when p_salary_choices ->> v_row.id::text = 'keep' then 'kept'
-      when p_salary_choices ->> v_row.id::text = 'use_statement' then 'updated'
+      when v_choice = 'extra_credit' then 'extra_credit'
+      when v_choice = 'use_statement' then case when v_row.own_paise is null then 'set' else 'updated' end
+      -- The figure to keep is itself a saved bank row, so this one is a second credit.
+      when v_choice = 'keep' then case when v_row.own_paise is null then 'extra_credit' else 'kept' end
       else 'undecided'
     end;
-    v_has_salary := true;
     v_plan := v_plan || jsonb_build_object(v_row.id::text, v_outcome);
+
+    if v_outcome <> 'extra_credit' then
+      if v_held_id is not null then
+        v_moves := v_moves || jsonb_build_object(v_row.id::text, v_held_id);
+      end if;
+      v_held_id    := null;
+      v_held_paise := v_row.amount_paise;
+    end if;
   end loop;
 
   -- Only rows that would write an entry. The trigger would refuse them too, but it names one month only.
@@ -107,6 +136,7 @@ begin
       (t.direction = 'debit' and t.resolution_type in ('expense', 'investment_debit', 'investment'))
       or (t.direction = 'credit' and t.resolution_type in ('additional_credit', 'credit'))
       or (v_plan ->> t.id::text) not in ('confirmed', 'kept')
+      or v_moves ? t.id::text
     );
   if v_closed is not null then
     return jsonb_build_object('status', 'month_closed', 'months', v_closed);
@@ -209,8 +239,33 @@ begin
 
     elsif v_outcome is not null then
       -- The type stays salary_credit, so an undo and a new save decide the same way again.
-      v_meta   := v_meta || jsonb_build_object('salary_outcome', v_outcome);
-      v_salary := v_salary || jsonb_build_object('month', to_char(v_row.entry_month, 'YYYY-MM'), 'outcome', v_outcome);
+      v_meta  := v_meta || jsonb_build_object('salary_outcome', v_outcome);
+      v_moved := null;
+
+      if v_moves ? v_row.id::text then
+        insert into public.additional_credit_entries (
+          user_id, month, amount_paise, description, source, imported_transaction_id
+        )
+        select v_uid, v_row.entry_month, x.amount_paise,
+               left('Salary (import): ' || coalesce(x.normalized_merchant, x.narration_raw, ''), 500),
+               'statement_import', x.id
+        from public.imported_transactions x
+        where x.id = (v_moves ->> v_row.id::text)::uuid and x.user_id = v_uid
+        returning id, amount_paise into v_entry_id, v_moved;
+
+        update public.imported_transactions
+        set staging_meta     = (coalesce(staging_meta, '{}'::jsonb) - 'previous_salary_paise')
+                               || jsonb_build_object('salary_outcome', 'extra_credit'),
+            linked_table     = 'additional_credit_entries',
+            linked_row_id    = v_entry_id,
+            linked_credit_id = v_entry_id
+        where id = (v_moves ->> v_row.id::text)::uuid and user_id = v_uid;
+        v_entry_id := null;
+      end if;
+
+      v_salary := v_salary || jsonb_strip_nulls(jsonb_build_object(
+        'month', to_char(v_row.entry_month, 'YYYY-MM'), 'outcome', v_outcome, 'moved_paise', v_moved
+      ));
 
       if v_outcome = 'extra_credit' then
         insert into public.additional_credit_entries (
@@ -225,9 +280,16 @@ begin
         v_table := 'additional_credit_entries';
 
       elsif v_outcome = 'set' then
-        insert into public.monthly_salary (user_id, month, amount_paise)
-        values (v_uid, v_row.entry_month, v_row.amount_paise)
+        -- Only replaces a figure that the moved row set. One typed by hand a moment ago makes the insert fail.
+        update public.monthly_salary
+        set amount_paise = v_row.amount_paise, updated_at = now()
+        where user_id = v_uid and month = v_row.entry_month and amount_paise = v_moved
         returning id into v_entry_id;
+        if v_entry_id is null then
+          insert into public.monthly_salary (user_id, month, amount_paise)
+          values (v_uid, v_row.entry_month, v_row.amount_paise)
+          returning id into v_entry_id;
+        end if;
         v_table := 'monthly_salary';
 
       elsif v_outcome = 'updated' then

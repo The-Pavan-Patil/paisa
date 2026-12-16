@@ -1,8 +1,14 @@
 import { closedMonthFromError } from "@/lib/domain/monthLock";
 import type { DbClient } from "@/types/supabase";
 
-export type SalaryChoice = "keep" | "use_statement";
-export type SalaryOutcome = "set" | "confirmed" | "kept" | "updated" | "extra_credit";
+/** `extra_credit`: the row is not the salary. */
+export type SalaryChoice = "keep" | "use_statement" | "extra_credit";
+/** `movedPaise`: an earlier row was this month's salary until now, and became extra credit. */
+export type SalaryResult = {
+  month: string;
+  outcome: "set" | "confirmed" | "kept" | "updated" | "extra_credit";
+  movedPaise?: number;
+};
 
 export type CommitOutcome =
   | {
@@ -10,7 +16,7 @@ export type CommitOutcome =
       saved: number;
       leftOut: number;
       waiting: number;
-      salary: { month: string; outcome: SalaryOutcome }[];
+      salary: SalaryResult[];
     }
   | {
       status: "salary_choice_needed";
@@ -48,7 +54,7 @@ export async function commitStatementImportBatch(
         saved: data.saved,
         leftOut: data.left_out,
         waiting: data.waiting,
-        salary: data.salary,
+        salary: data.salary.map((s) => ({ month: s.month, outcome: s.outcome, movedPaise: s.moved_paise })),
       };
     case "salary_choice_needed":
       return {

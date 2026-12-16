@@ -1,5 +1,5 @@
 import type { StatementCheck } from "@/lib/domain/statementCheck";
-import type { CommitOutcome, SalaryOutcome } from "@/lib/domain/statementImportCommit";
+import type { CommitOutcome, SalaryResult } from "@/lib/domain/statementImportCommit";
 import { formatPaise } from "@/lib/money";
 import { formatMonthLabel } from "@/lib/month";
 
@@ -61,7 +61,7 @@ export function statementCheckText(c: StatementCheck): string | null {
   return parts.join(" ");
 }
 
-function salaryOutcomeText(s: { month: string; outcome: SalaryOutcome }): string {
+function salaryOutcomeText(s: SalaryResult): string {
   const month = formatMonthLabel(s.month);
   switch (s.outcome) {
     case "set":
@@ -69,7 +69,7 @@ function salaryOutcomeText(s: { month: string; outcome: SalaryOutcome }): string
     case "confirmed":
       return `Salary for ${month} matches the statement.`;
     case "kept":
-      return `Your salary for ${month} was kept.`;
+      return `Your salary for ${month} was kept, and the statement's amount was not added.`;
     case "updated":
       return `Salary for ${month} was changed to the statement's amount.`;
     case "extra_credit":
@@ -85,7 +85,11 @@ export function saveResultText(o: Extract<CommitOutcome, { status: "saved" }>): 
   else if (o.leftOut) parts.push(`${rowsText(o.leftOut)} left out.`);
   else parts.push("Nothing new to save.");
   if (o.waiting) parts.push(`${o.waiting} still waiting.`);
-  return [...parts, ...o.salary.map(salaryOutcomeText)].join(" ");
+  for (const s of o.salary) {
+    parts.push(salaryOutcomeText(s));
+    if (s.movedPaise) parts.push(`The ${formatPaise(s.movedPaise)} saved earlier is now extra credit.`);
+  }
+  return parts.join(" ");
 }
 
 /** Asked on a salary row when the month's salary is set to another amount. */

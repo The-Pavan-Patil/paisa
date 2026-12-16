@@ -134,6 +134,9 @@ export function ImportReviewRow({
             <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onAnswer("use_statement")}>
               Use {formatPaise(question.statementPaise)}
             </Button>
+            <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onAnswer("extra_credit")}>
+              Not my salary, add as extra credit
+            </Button>
           </div>
         </div>
       ) : null}

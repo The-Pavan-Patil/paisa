@@ -210,6 +210,16 @@ describe("delete_statement_import_batch", () => {
     expect(await db.select(user, "select id from public.import_batches")).toHaveLength(1);
   });
 
+  it("makes an upload of the same rows wait, so they are new again", async () => {
+    const user = await db.createUser();
+    const { batch_id } = await stage(db, user, [shop("02/12/26", 10)]);
+    const slow = db.exec(user, `select public.delete_statement_import_batch('${batch_id}'); select pg_sleep(1)`);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const [again] = await Promise.all([stage(db, user, [shop("02/12/26", 10)]), slow]);
+    expect(again).toMatchObject({ new: 1, repeats: 0 });
+    expect(await statuses(user)).toEqual([{ review_status: "pending", rows: 1 }]);
+  });
+
   it("leaves a later, overlapping upload alone", async () => {
     const user = await db.createUser();
     const first = await stage(db, user, DECEMBER.slice(0, 12));

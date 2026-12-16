@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DECEMBER, type FixtureTxn } from "@/lib/parsers/__tests__/hdfc-fixture";
 import { createTestDb, type TestDb } from "./harness";
-import { ledger, rowIds, save, setSalary, stage } from "./statements";
+import { ledger, rowIds, save, setSalary, stage, type SaveResult } from "./statements";
 
 let db: TestDb;
 beforeAll(async () => {
@@ -279,6 +279,169 @@ describe("commit_statement_import_batch", () => {
       expect(await save(db, user, later.batch_id)).toMatchObject({
         salary: [{ month: "2026-12", outcome: "extra_credit" }],
       });
+    });
+  });
+
+  describe("salary across uploads", () => {
+    // The employer pays a small amount before the salary, so a part-month upload sees it first.
+    const MONTH = [
+      pay("01/12/26", 4500),
+      shop("02/12/26", 20),
+      pay("04/12/26", 85000),
+      shop("05/12/26", 30),
+      pay("20/12/26", 1200),
+    ];
+    const outcomes = (r: SaveResult) => (r.salary as { outcome: string }[]).map((s) => s.outcome);
+
+    /** Stages and saves, giving the same answer each time a salary question comes back. */
+    async function upload(user: string, txns: FixtureTxn[], answer?: string) {
+      const { batch_id } = await stage(db, user, txns);
+      const choices: Record<string, string> = {};
+      for (;;) {
+        const result = await save(db, user, batch_id, undefined, choices);
+        if (result.status !== "salary_choice_needed" || !answer) return { batch_id, result };
+        for (const row of result.rows as { id: string }[]) {
+          if (choices[row.id]) throw new Error("the same question came back");
+          choices[row.id] = answer;
+        }
+      }
+    }
+    const income = async (user: string) => {
+      const l = await ledger(db, user);
+      return { salary: l.salary.map((s) => s.rupees), credits: l.credits.map((c) => c.rupees) };
+    };
+    const RIGHT = { salary: [85000], credits: [1200, 4500] };
+
+    for (const cut of [1, 2, 3, 4]) {
+      it(`gives the right income from ${cut} rows and then the rest, with the salary set by hand`, async () => {
+        for (const answer of ["keep", "extra_credit"]) {
+          const user = await db.createUser();
+          await setSalary(db, user, "2026-12", 85000);
+          await upload(user, MONTH.slice(0, cut), answer);
+          await upload(user, MONTH, answer);
+          expect(await income(user)).toEqual(RIGHT);
+        }
+      });
+
+      it(`gives the right income from ${cut} rows and then the rest, with no salary set`, async () => {
+        const user = await db.createUser();
+        await upload(user, MONTH.slice(0, cut), "use_statement");
+        await upload(user, MONTH, "use_statement");
+        expect(await income(user)).toEqual(RIGHT);
+      });
+    }
+
+    it("asks when a larger salary arrives after a statement set a smaller one", async () => {
+      const user = await db.createUser();
+      await upload(user, [MONTH[0]!]);
+      const { batch_id } = await stage(db, user, MONTH.slice(0, 3));
+      const [row] = await rowIds(db, user, batch_id, "direction = 'credit'");
+      expect(await save(db, user, batch_id)).toEqual({
+        status: "salary_choice_needed",
+        rows: [{ id: row, month: "2026-12", current_paise: 450_000, statement_paise: 8_500_000 }],
+      });
+      expect(await income(user)).toEqual({ salary: [4500], credits: [] });
+
+      expect(await save(db, user, batch_id, undefined, { [row!]: "use_statement" })).toMatchObject({
+        saved: 2,
+        salary: [{ month: "2026-12", outcome: "set", moved_paise: 450_000 }],
+      });
+      expect(await income(user)).toEqual({ salary: [85000], credits: [4500] });
+    });
+
+    for (const answer of ["keep", "extra_credit"]) {
+      it(`adds the larger one as extra credit after "${answer}"`, async () => {
+        const user = await db.createUser();
+        await upload(user, [MONTH[0]!]);
+        const { result } = await upload(user, MONTH.slice(0, 3), answer);
+        expect(outcomes(result)).toEqual(["extra_credit"]);
+        expect(await income(user)).toEqual({ salary: [4500], credits: [85000] });
+      });
+    }
+
+    it("adds a row that is not the salary as extra credit, and leaves the set salary alone", async () => {
+      const user = await db.createUser();
+      await setSalary(db, user, "2026-12", 85000);
+      const { result } = await upload(user, [MONTH[0]!], "extra_credit");
+      expect(outcomes(result)).toEqual(["extra_credit"]);
+      expect(await income(user)).toEqual({ salary: [85000], credits: [4500] });
+    });
+
+    it("asks about the next row when the first is not the salary", async () => {
+      const user = await db.createUser();
+      await setSalary(db, user, "2026-12", 85000);
+      const { batch_id } = await stage(db, user, [pay("04/12/26", 84900), pay("20/12/26", 90000)]);
+      const [salary, bonus] = await rowIds(db, user, batch_id);
+      expect(await save(db, user, batch_id)).toMatchObject({ rows: [{ id: bonus }] });
+      const choices = { [bonus!]: "extra_credit" };
+      expect(await save(db, user, batch_id, undefined, choices)).toMatchObject({ rows: [{ id: salary }] });
+      await save(db, user, batch_id, undefined, { ...choices, [salary!]: "keep" });
+      expect(await income(user)).toEqual({ salary: [85000], credits: [90000] });
+    });
+
+    it("confirms the real salary after the owner corrected a wrong one by hand", async () => {
+      const user = await db.createUser();
+      await upload(user, [MONTH[0]!]);
+      await setSalary(db, user, "2026-12", 85000);
+      const { result } = await upload(user, MONTH.slice(0, 3));
+      expect(result).toMatchObject({ salary: [{ outcome: "confirmed", moved_paise: 450_000 }] });
+      expect(await income(user)).toEqual({ salary: [85000], credits: [4500] });
+    });
+
+    it("does not ask about a smaller credit once the owner kept their own figure", async () => {
+      const user = await db.createUser();
+      await setSalary(db, user, "2026-12", 82000);
+      await upload(user, [MONTH[2]!], "keep");
+      const { result } = await upload(user, MONTH.slice(2));
+      expect(outcomes(result)).toEqual(["extra_credit"]);
+      expect(await income(user)).toEqual({ salary: [82000], credits: [1200] });
+    });
+
+    it("asks when a larger salary follows one saved before outcomes were stored", async () => {
+      const user = await db.createUser();
+      await upload(user, [MONTH[0]!]);
+      await db.exec(user, "update public.imported_transactions set staging_meta = staging_meta - 'salary_outcome'");
+      await upload(user, MONTH.slice(0, 3), "use_statement");
+      expect(await income(user)).toEqual({ salary: [85000], credits: [4500] });
+    });
+
+    it("never counts a row twice when either upload is undone and saved again", async () => {
+      for (const undone of ["first", "second"] as const) {
+        const user = await db.createUser();
+        const first = await upload(user, [MONTH[0]!]);
+        const second = await upload(user, MONTH.slice(0, 3), "use_statement");
+        const { batch_id } = undone === "first" ? first : second;
+        await db.select(user, `select public.undo_statement_import_batch('${batch_id}') as r`);
+        expect(await income(user)).toEqual(
+          undone === "first" ? { salary: [85000], credits: [] } : { salary: [], credits: [4500] },
+        );
+        await save(db, user, batch_id);
+        expect(await income(user)).toEqual({ salary: [85000], credits: [4500] });
+      }
+    });
+
+    it("names a closed month when confirming the salary would move an earlier row", async () => {
+      const user = await db.createUser();
+      await setSalary(db, user, "2026-12", 85000);
+      await upload(user, [MONTH[0]!], "keep");
+      await db.exec(user, `insert into public.month_locks (user_id, month) values ('${user}', '2026-12-01')`);
+      const { result } = await upload(user, [MONTH[0]!, MONTH[2]!]);
+      expect(result).toEqual({ status: "month_closed", months: ["2026-12"] });
+    });
+
+    it("waits for a save of another upload that has not finished", async () => {
+      const user = await db.createUser();
+      const first = await stage(db, user, [pay("04/12/26", 85000)]);
+      const second = await stage(db, user, [pay("20/12/26", 1200)]);
+      const [row] = await rowIds(db, user, first.batch_id);
+      const slow = db.exec(
+        user,
+        `select public.commit_statement_import_batch('${first.batch_id}', array['${row}']::uuid[]); select pg_sleep(1)`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const [result] = await Promise.all([save(db, user, second.batch_id), slow]);
+      expect(outcomes(result)).toEqual(["extra_credit"]);
+      expect(await income(user)).toEqual({ salary: [85000], credits: [1200] });
     });
   });
 

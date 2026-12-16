@@ -12,7 +12,7 @@ const stubs = vi.hoisted(() => {
     from,
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u1" } } }) },
   };
-  return { insert, upsert, from, supabase };
+  return { insert, upsert, from, supabase, closeMonth: vi.fn() };
 });
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -23,7 +23,19 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
 
-import { addCredit, addExpense, addInvestment, upsertSalary } from "./ledger";
+vi.mock("@/lib/domain/month", () => ({ closeMonth: stubs.closeMonth }));
+
+import {
+  addCredit,
+  addExpense,
+  addInvestment,
+  submitCloseMonthForm,
+  submitCreditForm,
+  submitExpenseForm,
+  submitInvestmentForm,
+  submitSalaryForm,
+  upsertSalary,
+} from "./ledger";
 
 beforeEach(() => {
   stubs.insert.mockClear();
@@ -121,4 +133,33 @@ describe("ledger server actions: database errors", () => {
       await expect(write()).rejects.toThrow("connection lost");
     });
   }
+});
+
+// A production build hides the text of a thrown error, so the forms return it instead.
+describe("ledger forms", () => {
+  const form = (fields: Record<string, string>) => {
+    const data = new FormData();
+    for (const [key, value] of Object.entries({ month: "2026-10", rupees: "500", ...fields })) data.set(key, value);
+    return data;
+  };
+  const closed = { data: null, error: { message: "month_closed:2026-10" } };
+  const message = "October 2026 is closed. Reopen it to make changes.";
+
+  it.each([
+    ["salary", submitSalaryForm, {}, "upsert"],
+    ["credit", submitCreditForm, { description: "Refund" }, "insert"],
+    ["expense", submitExpenseForm, { merchant: "Coffee", categoryId: "00000000-0000-0000-0000-000000000001" }, "insert"],
+    ["investment", submitInvestmentForm, { kind: "mutual_fund", account: "Example Fund" }, "insert"],
+  ] as const)("%s returns the closed month's message, and nothing after a good save", async (_name, submit, fields, method) => {
+    stubs[method].mockResolvedValueOnce(closed);
+    expect(await submit({ error: null }, form(fields))).toEqual({ error: message });
+    expect(await submit({ error: message }, form(fields))).toEqual({ error: null });
+  });
+
+  it("close month names the later closed month that stops it", async () => {
+    stubs.closeMonth.mockRejectedValueOnce(new Error("month_closed:2026-11"));
+    expect(await submitCloseMonthForm({ error: null }, form({}))).toEqual({
+      error: "November 2026 is closed. Reopen it to make changes.",
+    });
+  });
 });

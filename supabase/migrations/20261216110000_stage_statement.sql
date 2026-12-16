@@ -23,8 +23,8 @@ declare
   v_new      int := 0;
   v_waiting  jsonb;
 begin
-  -- Two uploads at once run one after the other, so neither can miss the other's rows.
-  perform pg_advisory_xact_lock(hashtextextended('stage_statement_import:' || v_uid::text, 0));
+  -- Uploads, saves, undos and deletes of one user run one after the other, so none can miss another's rows.
+  perform pg_advisory_xact_lock(hashtextextended('statement_import:' || v_uid::text, 0));
 
   insert into public.import_batches (
     user_id, source_provider, source_filename, statement_from, statement_to,

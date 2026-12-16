@@ -19,6 +19,8 @@ declare
   v_removed  jsonb := '[]';
   v_restored jsonb;
 begin
+  perform pg_advisory_xact_lock(hashtextextended('statement_import:' || v_uid::text, 0));
+
   select * into v_batch from public.import_batches where id = p_batch_id and user_id = v_uid for update;
   if not found or (v_batch.committed_at is null and not p_delete) then
     return jsonb_build_object('status', 'nothing_to_undo');

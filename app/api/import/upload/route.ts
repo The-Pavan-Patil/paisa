@@ -54,11 +54,14 @@ export async function POST(req: Request) {
 
   const buf = Buffer.from(await file.arrayBuffer());
 
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("employer_name, default_salary_paise")
     .eq("id", user.id)
     .maybeSingle();
+  if (profileError) {
+    return serverError(profileError.message, { code: "lookup_failed" });
+  }
 
   let parsed: ParsedStatement;
   try {
@@ -79,7 +82,7 @@ export async function POST(req: Request) {
   }
 
   const months = parsed.transactions.map((t) => t.date.slice(0, 7)).sort();
-  const [{ data: categories }, { data: salaries }] = await Promise.all([
+  const [categories, salaries] = await Promise.all([
     supabase.from("categories").select("id, name").eq("user_id", user.id),
     supabase
       .from("monthly_salary")
@@ -88,11 +91,16 @@ export async function POST(req: Request) {
       .gte("month", toPgMonthDate(months[0]!))
       .lte("month", toPgMonthDate(months[months.length - 1]!)),
   ]);
+  // Guessing here would stage a salary as a plain credit, and it would count twice.
+  const lookupError = categories.error ?? salaries.error;
+  if (lookupError) {
+    return serverError(lookupError.message, { code: "lookup_failed" });
+  }
 
   const rows = buildStagingRows(parsed, {
-    salaryPaiseByMonth: Object.fromEntries((salaries ?? []).map((s) => [s.month.slice(0, 7), s.amount_paise])),
+    salaryPaiseByMonth: Object.fromEntries((salaries.data ?? []).map((s) => [s.month.slice(0, 7), s.amount_paise])),
     defaultSalaryPaise: profile?.default_salary_paise ?? null,
-    categoryIdByName: new Map((categories ?? []).map((c) => [c.name.toLowerCase(), c.id])),
+    categoryIdByName: new Map((categories.data ?? []).map((c) => [c.name.toLowerCase(), c.id])),
   });
   const check = checkStatement(parsed);
 

@@ -97,7 +97,21 @@ describe("saveResultText", () => {
     );
     expect(withSalary("set")).toBe("1 row saved. Salary for November 2026 was set from the statement.");
     expect(withSalary("updated")).toBe("1 row saved. Salary for November 2026 was changed to the statement's amount.");
-    expect(withSalary("kept")).toBe("1 row saved. Your salary for November 2026 was kept.");
+    expect(withSalary("kept")).toBe(
+      "1 row saved. Your salary for November 2026 was kept, and the statement's amount was not added.",
+    );
+  });
+
+  it("says when an earlier salary row became extra credit", () => {
+    expect(
+      saveResultText({
+        ...saved,
+        saved: 1,
+        leftOut: 0,
+        waiting: 0,
+        salary: [{ month: "2026-11", outcome: "set", movedPaise: 450_000 }],
+      }),
+    ).toBe("1 row saved. Salary for November 2026 was set from the statement. The ₹4,500 saved earlier is now extra credit.");
   });
 });
 

@@ -56,6 +56,14 @@ describe("POST /api/import/batches/[batchId]/commit", () => {
     ]);
   });
 
+  it("passes on that a row is not the salary, and which amount moved", async () => {
+    returns({ status: "saved", saved: 1, left_out: 0, waiting: 0, salary: [{ month: "2026-12", outcome: "set", moved_paise: 450_000 }] });
+    const { status, json } = await save({ transactionIds: [ROW], salaryChoices: { [ROW]: "extra_credit" } });
+    expect(status).toBe(200);
+    expect(json.salary).toEqual([{ month: "2026-12", outcome: "set", movedPaise: 450_000 }]);
+    expect(stubs.rpc.mock.calls[0]![1].p_salary_choices).toEqual({ [ROW]: "extra_credit" });
+  });
+
   it.each([
     [
       409,

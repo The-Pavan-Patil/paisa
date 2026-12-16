@@ -66,7 +66,8 @@ remaining_balance = salary + additional_credits + carry_forward_in
   later closed month.
 - Imported rows never become ledger rows except through the commit RPC. Each goes
   to the month of its own date.
-- A salary row confirms a salary that is already set. It never adds to it.
+- A salary row confirms a salary that is already set. One bank row per month is the
+  salary, across all uploads; every other salary row is extra credit.
 - `(user_id, dedup_key) where dedup_key is not null` is unique — see
   migration `20260528130000_dedup_unique_and_commit_rpc.sql`. The key comes from
   `lib/domain/statementRowKey.ts`: date, amount, direction, bank reference and

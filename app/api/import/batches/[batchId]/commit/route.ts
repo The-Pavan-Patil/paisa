@@ -11,7 +11,7 @@ const idSchema = z.string().uuid();
 const bodySchema = z.object({
   transactionIds: z.array(z.string().uuid()).min(1),
   /** Answers to `salary_choice_needed`, by row id. */
-  salaryChoices: z.record(z.string().uuid(), z.enum(["keep", "use_statement"])).optional(),
+  salaryChoices: z.record(z.string().uuid(), z.enum(["keep", "use_statement", "extra_credit"])).optional(),
 });
 
 function refusal(outcome: Exclude<CommitOutcome, { status: "saved" }>) {

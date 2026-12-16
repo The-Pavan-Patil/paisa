@@ -558,7 +558,11 @@ export interface Database {
               saved: number;
               left_out: number;
               waiting: number;
-              salary: { month: string; outcome: "set" | "confirmed" | "kept" | "updated" | "extra_credit" }[];
+              salary: {
+                month: string;
+                outcome: "set" | "confirmed" | "kept" | "updated" | "extra_credit";
+                moved_paise?: number;
+              }[];
             }
           | {
               status: "salary_choice_needed";
