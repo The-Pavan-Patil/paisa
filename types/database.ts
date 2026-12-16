@@ -550,6 +550,24 @@ export interface Database {
           waiting: { batch_id: string; rows: number }[];
         };
       };
+      commit_statement_import_batch: {
+        Args: { p_batch_id: string; p_ids: string[]; p_salary_choices?: Json };
+        Returns:
+          | {
+              status: "saved";
+              saved: number;
+              left_out: number;
+              waiting: number;
+              salary: { month: string; outcome: "set" | "confirmed" | "kept" | "updated" | "extra_credit" }[];
+            }
+          | {
+              status: "salary_choice_needed";
+              rows: { id: string; month: string; current_paise: number; statement_paise: number }[];
+            }
+          | { status: "fund_name_needed"; ids: string[] }
+          | { status: "month_closed"; months: string[] }
+          | { status: "rows_not_found"; ids: string[] };
+      };
     };
     Enums: {
       investment_kind: InvestmentKind;

@@ -1,4 +1,4 @@
-import { assignRowKeys, toKeyableRow } from "@/lib/domain/statementRowKey";
+import { buildStagingRows } from "@/lib/domain/statementStaging";
 import { rupeesToPaise } from "@/lib/money";
 import { parseHdfcXls } from "@/lib/parsers/hdfc-xls";
 import { buildHdfcWorkbook, type FixtureTxn } from "@/lib/parsers/__tests__/hdfc-fixture";
@@ -14,11 +14,10 @@ export type StageResult = {
 
 export const OPENING = 100_000;
 
-/** The SQL that stages an invented statement, read by the real parser. */
+/** The SQL that stages an invented statement, read and sorted by the real code. */
 export function stageSql(txns: FixtureTxn[]): string {
   const file = buildHdfcWorkbook({ txns, opening: OPENING, from: "01/12/2026", to: "31/12/2026" });
-  const parsed = parseHdfcXls(file);
-  const keys = assignRowKeys(parsed.transactions.map(toKeyableRow));
+  const parsed = parseHdfcXls(file, { employerName: "EXAMPLE EMPLOYER" });
   const batch = {
     source_filename: "statement.xls",
     statement_from: parsed.statementFrom,
@@ -27,26 +26,68 @@ export function stageSql(txns: FixtureTxn[]): string {
     closing_balance_paise: null,
     statement_check: { status: "ok" },
   };
-  const rows = parsed.transactions.map((t, i) => ({
-    txn_date: t.date,
-    amount_paise: rupeesToPaise(t.amount),
-    direction: t.direction,
-    bank_ref: t.bankRef,
-    dedup_key: keys[i],
-    narration_raw: t.narrationRaw,
-    normalized_merchant: t.merchantClean,
-    detected_type: t.suggestedType,
-    confidence_score: t.confidence,
-    resolution_type: t.suggestedType,
-    resolved_category_name: t.suggestedCategory,
-    suggested_category_id: null,
-    closing_balance_paise: rupeesToPaise(t.closingBalanceSnapshot),
-    staging_meta: { requires_fund_name: t.requiresFundName === true, fund_name: t.fundNameHint ?? null },
-  }));
+  const rows = buildStagingRows(parsed, {
+    salaryPaiseByMonth: {},
+    defaultSalaryPaise: null,
+    categoryIdByName: new Map(),
+  });
   return `select public.stage_statement_import(${json(batch)}, ${json(rows)}) as r`;
 }
 
 export async function stage(db: TestDb, userId: string, txns: FixtureTxn[]): Promise<StageResult> {
   const [row] = await db.select<{ r: StageResult }>(userId, stageSql(txns));
   return row!.r;
+}
+
+/** Ids of a batch's rows in bank order, optionally only those matching a condition. */
+export async function rowIds(db: TestDb, userId: string, batchId: string, where = "true"): Promise<string[]> {
+  const rows = await db.select<{ id: string }>(
+    userId,
+    `select id from public.imported_transactions where batch_id = '${batchId}' and (${where})
+     order by txn_date, amount_paise desc, dedup_key`,
+  );
+  return rows.map((r) => r.id);
+}
+
+export type SaveResult = { status: string; [key: string]: unknown };
+
+/** Saves the given rows, or every row of the batch. */
+export async function save(
+  db: TestDb,
+  userId: string,
+  batchId: string,
+  ids?: string[],
+  choices: Record<string, string> = {},
+): Promise<SaveResult> {
+  const list = ids ?? (await rowIds(db, userId, batchId));
+  const array = `array[${list.map((id) => `'${id}'`).join(",")}]::uuid[]`;
+  const [row] = await db.select<{ r: SaveResult }>(
+    userId,
+    `select public.commit_statement_import_batch('${batchId}', ${array}, ${json(choices)}) as r`,
+  );
+  return row!.r;
+}
+
+export async function setSalary(db: TestDb, userId: string, month: string, rupees: number): Promise<void> {
+  await db.exec(
+    userId,
+    `insert into public.monthly_salary (user_id, month, amount_paise) values ('${userId}', '${month}-01', ${rupees * 100})
+     on conflict (user_id, month) do update set amount_paise = excluded.amount_paise`,
+  );
+}
+
+/** Everything the months show, without ids, so two users' ledgers can be compared. */
+export async function ledger(db: TestDb, userId: string) {
+  const of = (table: string, columns: string) =>
+    db.select<Record<string, unknown>>(
+      userId,
+      `select to_char(month, 'YYYY-MM') as month, amount_paise / 100.0 as rupees${columns}
+       from public.${table} order by month, amount_paise, id`,
+    );
+  return {
+    salary: await of("monthly_salary", ""),
+    credits: await of("additional_credit_entries", ", description"),
+    expenses: await of("expense_entries", ", merchant_name"),
+    investments: await of("investment_entries", ", kind, account_source, notes"),
+  };
 }
