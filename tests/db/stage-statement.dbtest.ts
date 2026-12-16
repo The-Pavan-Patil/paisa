@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DECEMBER, type FixtureTxn } from "@/lib/parsers/__tests__/hdfc-fixture";
 import { createTestDb, type TestDb } from "./harness";
-import { stage } from "./statements";
+import { stage, stageSql } from "./statements";
 
 let db: TestDb;
 beforeAll(async () => {
@@ -183,6 +183,17 @@ describe("stage_statement_import", () => {
     const user = await db.createUser();
     const results = await Promise.all([stage(db, user, DECEMBER), stage(db, user, DECEMBER)]);
     expect(results.map((r) => r.new).sort((a, b) => a - b)).toEqual([0, 15]);
+    expect(await rowCount(user)).toBe(15);
+  });
+
+  it("waits for an upload that has not finished, then recognises its rows", async () => {
+    const user = await db.createUser();
+    // Keeps the first transaction open after staging, so the second one is certain to overlap it.
+    const slow = db.exec(user, `${stageSql(DECEMBER)}; select pg_sleep(1)`);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(await rowCount(user)).toBe(0);
+    const [second] = await Promise.all([stage(db, user, DECEMBER), slow]);
+    expect(second).toMatchObject({ new: 0, repeats: 15 });
     expect(await rowCount(user)).toBe(15);
   });
 
