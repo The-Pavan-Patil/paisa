@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { buildStagingRows } from "@/lib/domain/statementStaging";
 import { rupeesToPaise } from "@/lib/money";
 import { parseHdfcXls } from "@/lib/parsers/hdfc-xls";
 import { buildHdfcWorkbook, type FixtureTxn } from "@/lib/parsers/__tests__/hdfc-fixture";
+import { readPayee } from "@/lib/sorting/payee";
 import { sortRows, type SortableRow, type SortContext } from "@/lib/sorting/sortRows";
 import { json, type TestDb } from "./harness";
 
@@ -40,9 +42,32 @@ const CONTEXT: SortContext = {
   choices: [],
 };
 
+/** Adds a fund, which is all an investment needs to be saved. */
+export async function addFund(
+  db: TestDb,
+  userId: string,
+  values: {
+    name?: string;
+    scheme_code?: string;
+    sip_amount_paise?: number;
+    sip_day?: number;
+    sip_payee_key?: string | null;
+  } = {},
+): Promise<string> {
+  const id = randomUUID();
+  const row = { id, user_id: userId, type: "fund", name: "Example Fund", scheme_code: "100001", ...values };
+  const columns = Object.keys(row).join(", ");
+  await db.exec(
+    userId,
+    `insert into public.holdings (${columns}) select ${columns} from jsonb_populate_record(null::public.holdings, ${json(row)})`,
+  );
+  return id;
+}
+
 /**
  * Stages an invented statement and answers the review as the owner would: rows the rules know keep their
  * answer. Of the rest, an ACH debit is an investment, other debits are "Other" and credits are extra credit.
+ * Every investment goes to a new fund, "Example Fund".
  */
 export async function stage(db: TestDb, userId: string, txns: FixtureTxn[]): Promise<StageResult> {
   const [row] = await db.select<{ r: StageResult }>(userId, stageSql(txns));
@@ -54,19 +79,26 @@ export async function stage(db: TestDb, userId: string, txns: FixtureTxn[]): Pro
      from public.imported_transactions where batch_id = '${batch_id}' and review_status = 'pending'`,
   );
   const sorted = sortRows(waiting.map((r) => ({ ...r, ownAccount: false })), CONTEXT);
-  const answers = waiting.map((r) => {
+  const answer = (r: (typeof waiting)[number]) => {
     const { type, category } = sorted.get(r.id)!;
-    if (type !== "pending") return { id: r.id, type, category };
-    if (r.direction === "credit") return { id: r.id, type: "additional_credit", category: null };
-    return r.narration.startsWith("ACH D")
-      ? { id: r.id, type: "investment_debit", category: null }
-      : { id: r.id, type: "expense", category: "Other" };
-  });
+    if (type !== "pending") return { type, category };
+    if (r.direction === "credit") return { type: "additional_credit" };
+    return r.narration.startsWith("ACH D") ? { type: "investment_debit" } : { type: "expense", category: "Other" };
+  };
+  const isInvestment = (r: (typeof waiting)[number]) => answer(r).type === "investment_debit";
+  const fund = waiting.some(isInvestment) ? await addFund(db, userId) : null;
+  const answers = waiting.map((r) => ({
+    id: r.id,
+    payee: readPayee(r.narration).key,
+    holding: isInvestment(r) ? fund : null,
+    ...answer(r),
+  }));
   await db.exec(
     userId,
     `update public.imported_transactions t
-     set resolution_type = a.type::public.import_resolution_type, resolved_category_name = a.category
-     from jsonb_to_recordset(${json(answers)}) as a (id uuid, type text, category text)
+     set resolution_type = a.type::public.import_resolution_type, resolved_category_name = a.category,
+         holding_id = a.holding, payee_key = a.payee
+     from jsonb_to_recordset(${json(answers)}) as a (id uuid, type text, category text, holding uuid, payee text)
      where t.id = a.id`,
   );
   return row!.r;

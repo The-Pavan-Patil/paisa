@@ -54,8 +54,7 @@ describe("commit_statement_import_batch", () => {
     ]);
     await db.exec(
       user,
-      `update public.imported_transactions set resolution_type = 'own_transfer' where amount_paise = 70000;
-       update public.imported_transactions set staging_meta = '{"fund_name":"Example Fund"}' where amount_paise = 500000`,
+      `update public.imported_transactions set resolution_type = 'own_transfer' where amount_paise = 70000`,
     );
     expect(await save(db, user, batch_id)).toMatchObject({ saved: 3, left_out: 1, waiting: 0, salary: [] });
     expect(await ledger(db, user)).toEqual({
@@ -66,7 +65,7 @@ describe("commit_statement_import_batch", () => {
         {
           month: "2026-12",
           rupees: 5000,
-          kind: "other",
+          kind: "mutual_fund",
           account_source: "Example Fund",
           notes: "Imported: Example Fund",
         },
@@ -476,21 +475,6 @@ describe("commit_statement_import_batch", () => {
         salary: [{ month: "2026-10", outcome: "confirmed" }],
       });
     });
-  });
-
-  it("asks for a missing fund name and writes nothing", async () => {
-    const user = await db.createUser();
-    const { batch_id } = await stage(db, user, [
-      shop("02/12/26", 20),
-      { date: "05/12/26", text: "ACH D- T0002-SOME MANDATE", ref: "900004", withdrawal: 5000 },
-    ]);
-    await db.exec(
-      user,
-      `update public.imported_transactions set staging_meta = '{"requires_fund_name":true}' where resolution_type = 'investment_debit'`,
-    );
-    const ids = await rowIds(db, user, batch_id, "resolution_type = 'investment_debit'");
-    expect(await save(db, user, batch_id)).toEqual({ status: "fund_name_needed", ids });
-    expect(await ledger(db, user)).toEqual(EMPTY);
   });
 
   it("does not find another user's upload", async () => {

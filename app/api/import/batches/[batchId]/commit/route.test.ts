@@ -71,7 +71,8 @@ describe("POST /api/import/batches/[batchId]/commit", () => {
       { rows: [{ id: ROW, month: "2026-11", currentPaise: 1, statementPaise: 2 }] },
     ],
     [409, { status: "month_closed", months: ["2026-10"] }, { months: ["2026-10"] }],
-    [400, { status: "fund_name_needed", ids: [ROW] }, { ids: [ROW] }],
+    [400, { status: "category_needed", ids: [ROW] }, { ids: [ROW] }],
+    [400, { status: "holding_needed", ids: [ROW] }, { ids: [ROW] }],
     [404, { status: "rows_not_found", ids: [ROW] }, { ids: [ROW] }],
   ])("answers %i when the save is refused (case %#)", async (httpStatus, outcome, details) => {
     returns(outcome);

@@ -24,8 +24,10 @@ function refusal(outcome: Exclude<CommitOutcome, { status: "saved" }>) {
         code,
         details: { months: outcome.months },
       });
-    case "fund_name_needed":
-      return badRequest("Enter the fund name for each investment.", { code, details: { ids: outcome.ids } });
+    case "category_needed":
+      return badRequest("Choose a category for each expense.", { code, details: { ids: outcome.ids } });
+    case "holding_needed":
+      return badRequest("Choose a holding for each investment.", { code, details: { ids: outcome.ids } });
     case "rows_not_found":
       return apiError("Some rows are no longer in this upload. Reload and try again.", 404, {
         code,

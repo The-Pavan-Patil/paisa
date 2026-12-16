@@ -1,0 +1,423 @@
+-- A new version of the save function. An expense needs one of the owner's categories, and an investment
+-- one of their holdings: nothing is created or chosen for them. A saved SIP debit teaches its holding who
+-- the bank says is paid, and a row marked "remember" stores how the owner sorted that payee.
+--
+-- Salary, closed months, locking and saving in parts are as in 20261216120000_save_import.sql.
+
+begin;
+
+-- True when a debit on this date belongs to a SIP on this day: from 1 day before it to 5 days after.
+-- A day the month does not have means its last day. The same rule as `matchSips` in lib/sorting/sip.ts.
+create function public.sip_fits(p_day int, p_date date)
+returns boolean
+language sql
+immutable
+security invoker
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from generate_series(-1, 1) as o (months)
+    cross join lateral (
+      select (date_trunc('month', p_date::timestamp) + make_interval(months => o.months))::date as first_day
+    ) m
+    cross join lateral (
+      select least(m.first_day + p_day - 1, (m.first_day + interval '1 month')::date - 1) as due
+    ) d
+    where p_date between d.due - 1 and d.due + 5
+  )
+$$;
+
+revoke all on function public.sip_fits(int, date) from public, anon;
+grant execute on function public.sip_fits(int, date) to authenticated;
+
+create or replace function public.commit_statement_import_batch(
+  p_batch_id       uuid,
+  p_ids            uuid[],
+  p_salary_choices jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_uid            uuid := auth.uid();
+  v_missing        jsonb;
+  v_closed         jsonb;
+  v_no_category    jsonb;
+  v_no_holding     jsonb;
+  v_undecided      jsonb;
+  v_result         jsonb;
+  v_row            record;
+  v_outcome        text;
+  v_month          date;
+  v_choice         text;
+  v_held_id        uuid;           -- the saved row that is this month's salary, if a save before this one has it
+  v_held_paise     bigint;         -- its amount, or that of the row this save has picked so far
+  v_plan           jsonb := '{}';  -- salary row id → outcome, or 'undecided'
+  v_moves          jsonb := '{}';  -- salary row id → the saved row it replaces, which becomes extra credit
+  v_salary         jsonb := '[]';
+  v_saved          int := 0;
+  v_left_out       int := 0;
+  v_waiting        int;
+  v_type           public.import_resolution_type;
+  v_table          text;
+  v_entry_id       uuid;
+  v_previous       bigint;
+  v_moved          bigint;
+  v_meta           jsonb;
+begin
+  -- region checks: nothing is written until all of them pass
+
+  -- Saves, uploads, undos and deletes of one user run one after the other: a salary row depends on every
+  -- other upload. A second save of the same upload waits here, then finds its rows already saved.
+  perform pg_advisory_xact_lock(hashtextextended('statement_import:' || v_uid::text, 0));
+  perform 1 from public.import_batches where id = p_batch_id and user_id = v_uid for update;
+
+  select jsonb_agg(x.id) into v_missing
+  from (select distinct unnest(p_ids) as id) x
+  where not exists (
+    select 1 from public.imported_transactions t
+    where t.id = x.id and t.batch_id = p_batch_id and t.user_id = v_uid
+  );
+  if v_missing is not null then
+    return jsonb_build_object('status', 'rows_not_found', 'ids', v_missing);
+  end if;
+
+  -- One bank row per month is the salary, and every other salary row is extra credit, however many uploads
+  -- they come in. The row that equals the owner's own figure wins, then the largest. A figure that only came
+  -- from a statement row is not the owner's own, so a larger row can still replace it.
+  for v_row in
+    select t.id, t.amount_paise, m.month, s.amount_paise as set_paise,
+           h.id as held_id, h.amount_paise as held_paise, o.own_paise
+    from public.imported_transactions t
+    cross join lateral (select date_trunc('month', t.txn_date::timestamp)::date as month) m
+    left join public.monthly_salary s on s.user_id = v_uid and s.month = m.month
+    left join lateral (
+      select x.id, x.amount_paise, coalesce(x.staging_meta ->> 'salary_outcome', 'set') = 'set' as set_it
+      from public.imported_transactions x
+      left join public.monthly_salary xs
+        on x.linked_table = 'monthly_salary' and xs.id = x.linked_row_id and xs.user_id = v_uid
+      where x.user_id = v_uid and x.review_status = 'imported'
+        and (
+          (x.staging_meta ->> 'salary_outcome' in ('set', 'confirmed', 'kept', 'updated')
+           and date_trunc('month', x.txn_date::timestamp)::date = m.month)
+          -- Saved before outcomes were stored, and perhaps filed under another month than its date.
+          or (x.staging_meta ->> 'salary_outcome' is null and xs.month = m.month)
+        )
+      order by x.amount_paise desc
+      limit 1
+    ) h on true
+    cross join lateral (
+      select case when h.set_it and h.amount_paise = s.amount_paise then null else s.amount_paise end as own_paise
+    ) o
+    where t.batch_id = p_batch_id and t.user_id = v_uid and t.id = any (p_ids)
+      and t.review_status = 'pending' and t.resolution_type = 'salary_credit' and t.direction = 'credit'
+    order by m.month, (t.amount_paise is not distinct from o.own_paise) desc, t.amount_paise desc, t.txn_date, t.id
+  loop
+    if v_month is distinct from v_row.month then
+      v_month      := v_row.month;
+      v_held_id    := v_row.held_id;
+      v_held_paise := v_row.held_paise;
+    end if;
+
+    v_choice  := p_salary_choices ->> v_row.id::text;
+    v_outcome := case
+      when v_held_paise is not null
+        and (v_held_paise is not distinct from v_row.own_paise, v_held_paise)
+            >= (v_row.amount_paise is not distinct from v_row.own_paise, v_row.amount_paise) then 'extra_credit'
+      when v_row.set_paise is null then 'set'
+      when v_row.set_paise = v_row.amount_paise then 'confirmed'
+      when v_choice = 'extra_credit' then 'extra_credit'
+      when v_choice = 'use_statement' then case when v_row.own_paise is null then 'set' else 'updated' end
+      -- The figure to keep is itself a saved bank row, so this one is a second credit.
+      when v_choice = 'keep' then case when v_row.own_paise is null then 'extra_credit' else 'kept' end
+      else 'undecided'
+    end;
+    v_plan := v_plan || jsonb_build_object(v_row.id::text, v_outcome);
+
+    if v_outcome <> 'extra_credit' then
+      if v_held_id is not null then
+        v_moves := v_moves || jsonb_build_object(v_row.id::text, v_held_id);
+      end if;
+      v_held_id    := null;
+      v_held_paise := v_row.amount_paise;
+    end if;
+  end loop;
+
+  -- Only rows that would write an entry. The trigger would refuse them too, but it names one month only.
+  select jsonb_agg(distinct to_char(l.month, 'YYYY-MM')) into v_closed
+  from public.imported_transactions t
+  join public.month_locks l
+    on l.user_id = v_uid and l.month = date_trunc('month', t.txn_date::timestamp)::date
+  where t.batch_id = p_batch_id and t.user_id = v_uid and t.id = any (p_ids)
+    and t.review_status = 'pending'
+    and (
+      (t.direction = 'debit' and t.resolution_type in ('expense', 'investment_debit', 'investment'))
+      or (t.direction = 'credit' and t.resolution_type in ('additional_credit', 'credit'))
+      or (v_plan ->> t.id::text) not in ('confirmed', 'kept')
+      or v_moves ? t.id::text
+    );
+  if v_closed is not null then
+    return jsonb_build_object('status', 'month_closed', 'months', v_closed);
+  end if;
+
+  select jsonb_agg(t.id order by t.txn_date, t.id) into v_no_category
+  from public.imported_transactions t
+  where t.batch_id = p_batch_id and t.user_id = v_uid and t.id = any (p_ids)
+    and t.review_status = 'pending' and t.direction = 'debit' and t.resolution_type = 'expense'
+    and not exists (
+      select 1 from public.categories c
+      where c.user_id = v_uid and c.is_expense and lower(c.name) = lower(trim(t.resolved_category_name))
+    );
+  if v_no_category is not null then
+    return jsonb_build_object('status', 'category_needed', 'ids', v_no_category);
+  end if;
+
+  select jsonb_agg(t.id order by t.txn_date, t.id) into v_no_holding
+  from public.imported_transactions t
+  where t.batch_id = p_batch_id and t.user_id = v_uid and t.id = any (p_ids)
+    and t.review_status = 'pending' and t.direction = 'debit'
+    and t.resolution_type in ('investment_debit', 'investment')
+    and not exists (select 1 from public.holdings h where h.user_id = v_uid and h.id = t.holding_id);
+  if v_no_holding is not null then
+    return jsonb_build_object('status', 'holding_needed', 'ids', v_no_holding);
+  end if;
+
+  select jsonb_agg(
+    jsonb_build_object(
+      'id', t.id,
+      'month', to_char(s.month, 'YYYY-MM'),
+      'current_paise', s.amount_paise,
+      'statement_paise', t.amount_paise
+    ) order by t.txn_date, t.id
+  ) into v_undecided
+  from public.imported_transactions t
+  join public.monthly_salary s
+    on s.user_id = v_uid and s.month = date_trunc('month', t.txn_date::timestamp)::date
+  where t.batch_id = p_batch_id and t.user_id = v_uid and v_plan ->> t.id::text = 'undecided';
+  if v_undecided is not null then
+    return jsonb_build_object('status', 'salary_choice_needed', 'rows', v_undecided);
+  end if;
+
+  -- endregion
+  -- region writes
+
+  for v_row in
+    select t.*, date_trunc('month', t.txn_date::timestamp)::date as entry_month,
+           c.id as category_id, h.type as holding_type, h.name as holding_name, h.scheme_code
+    from public.imported_transactions t
+    left join lateral (
+      select x.id from public.categories x
+      where x.user_id = v_uid and x.is_expense and lower(x.name) = lower(trim(t.resolved_category_name))
+      order by (x.name = trim(t.resolved_category_name)) desc, x.created_at, x.id
+      limit 1
+    ) c on true
+    left join public.holdings h on h.user_id = v_uid and h.id = t.holding_id
+    where t.batch_id = p_batch_id and t.user_id = v_uid and t.id = any (p_ids)
+      and t.review_status = 'pending'
+    order by t.txn_date, t.id
+  loop
+    v_type     := v_row.resolution_type;
+    v_outcome  := v_plan ->> v_row.id::text;
+    v_meta     := coalesce(v_row.staging_meta, '{}'::jsonb);
+    v_table    := null;
+    v_entry_id := null;
+
+    if v_type in ('ignore', 'own_transfer') then
+      update public.imported_transactions set review_status = 'skipped' where id = v_row.id;
+
+    elsif v_type in ('investment_debit', 'investment') and v_row.direction = 'debit'
+      and v_row.holding_type is not null then
+      v_type := 'investment_debit';
+      insert into public.investment_entries (
+        user_id, month, kind, amount_paise, notes, account_source, scheme_code, holding_id, source,
+        imported_transaction_id
+      )
+      values (
+        v_uid, v_row.entry_month,
+        case v_row.holding_type when 'fund' then 'mutual_fund' else v_row.holding_type end::public.investment_kind,
+        v_row.amount_paise, 'Imported: ' || v_row.holding_name, v_row.holding_name, v_row.scheme_code,
+        v_row.holding_id, 'import', v_row.id
+      )
+      returning id into v_entry_id;
+      v_table := 'investment_entries';
+
+      -- Only a debit that is this SIP's: its amount, on its date.
+      update public.holdings
+      set sip_payee_key = v_row.payee_key, updated_at = now()
+      where id = v_row.holding_id and user_id = v_uid
+        and sip_amount_paise = v_row.amount_paise and public.sip_fits(sip_day, v_row.txn_date)
+        and v_row.payee_key is not null and sip_payee_key is distinct from v_row.payee_key;
+
+    elsif v_type = 'expense' and v_row.direction = 'debit' and v_row.category_id is not null then
+      insert into public.expense_entries (
+        user_id, month, category_id, amount_paise, merchant_name, source, imported_transaction_id
+      )
+      values (
+        v_uid, v_row.entry_month, v_row.category_id, v_row.amount_paise,
+        coalesce(v_row.normalized_merchant, v_row.description_raw, v_row.narration_raw), 'import', v_row.id
+      )
+      returning id into v_entry_id;
+      v_table := 'expense_entries';
+
+    elsif v_type in ('additional_credit', 'credit') and v_row.direction = 'credit' then
+      v_type := 'additional_credit';
+      insert into public.additional_credit_entries (
+        user_id, month, amount_paise, description, source, imported_transaction_id
+      )
+      values (
+        v_uid, v_row.entry_month, v_row.amount_paise,
+        coalesce(v_row.normalized_merchant, v_row.narration_raw, v_row.description_raw),
+        'statement_import', v_row.id
+      )
+      returning id into v_entry_id;
+      v_table := 'additional_credit_entries';
+
+    elsif v_outcome is not null then
+      -- The type stays salary_credit, so an undo and a new save decide the same way again.
+      v_meta  := v_meta || jsonb_build_object('salary_outcome', v_outcome);
+      v_moved := null;
+
+      if v_moves ? v_row.id::text then
+        insert into public.additional_credit_entries (
+          user_id, month, amount_paise, description, source, imported_transaction_id
+        )
+        select v_uid, v_row.entry_month, x.amount_paise,
+               left('Salary (import): ' || coalesce(x.normalized_merchant, x.narration_raw, ''), 500),
+               'statement_import', x.id
+        from public.imported_transactions x
+        where x.id = (v_moves ->> v_row.id::text)::uuid and x.user_id = v_uid
+        returning id, amount_paise into v_entry_id, v_moved;
+
+        update public.imported_transactions
+        set staging_meta     = (coalesce(staging_meta, '{}'::jsonb) - 'previous_salary_paise')
+                               || jsonb_build_object('salary_outcome', 'extra_credit'),
+            linked_table     = 'additional_credit_entries',
+            linked_row_id    = v_entry_id,
+            linked_credit_id = v_entry_id
+        where id = (v_moves ->> v_row.id::text)::uuid and user_id = v_uid;
+        v_entry_id := null;
+      end if;
+
+      v_salary := v_salary || jsonb_strip_nulls(jsonb_build_object(
+        'month', to_char(v_row.entry_month, 'YYYY-MM'), 'outcome', v_outcome, 'moved_paise', v_moved
+      ));
+
+      if v_outcome = 'extra_credit' then
+        insert into public.additional_credit_entries (
+          user_id, month, amount_paise, description, source, imported_transaction_id
+        )
+        values (
+          v_uid, v_row.entry_month, v_row.amount_paise,
+          left('Salary (import): ' || coalesce(v_row.normalized_merchant, v_row.narration_raw, ''), 500),
+          'statement_import', v_row.id
+        )
+        returning id into v_entry_id;
+        v_table := 'additional_credit_entries';
+
+      elsif v_outcome = 'set' then
+        -- Only replaces a figure that the moved row set. One typed by hand a moment ago makes the insert fail.
+        update public.monthly_salary
+        set amount_paise = v_row.amount_paise, updated_at = now()
+        where user_id = v_uid and month = v_row.entry_month and amount_paise = v_moved
+        returning id into v_entry_id;
+        if v_entry_id is null then
+          insert into public.monthly_salary (user_id, month, amount_paise)
+          values (v_uid, v_row.entry_month, v_row.amount_paise)
+          returning id into v_entry_id;
+        end if;
+        v_table := 'monthly_salary';
+
+      elsif v_outcome = 'updated' then
+        select id, amount_paise into v_entry_id, v_previous
+        from public.monthly_salary
+        where user_id = v_uid and month = v_row.entry_month
+        for update;
+        update public.monthly_salary
+        set amount_paise = v_row.amount_paise, updated_at = now()
+        where id = v_entry_id;
+        v_table := 'monthly_salary';
+        v_meta  := v_meta || jsonb_build_object('previous_salary_paise', v_previous);
+      end if;
+
+    else
+      -- Not typed yet, or a type that does not fit the direction. It stays waiting.
+      continue;
+    end if;
+
+    if v_type in ('ignore', 'own_transfer') then
+      v_left_out := v_left_out + 1;
+    else
+      update public.imported_transactions
+      set review_status        = 'imported',
+          resolution_type      = v_type,
+          staging_meta         = v_meta,
+          linked_table         = v_table,
+          linked_row_id        = v_entry_id,
+          linked_expense_id    = case when v_table = 'expense_entries' then v_entry_id end,
+          linked_credit_id     = case when v_table = 'additional_credit_entries' then v_entry_id end,
+          linked_investment_id = case when v_table = 'investment_entries' then v_entry_id end
+      where id = v_row.id;
+      v_saved := v_saved + 1;
+    end if;
+
+    -- The owner chose this and wants the same next time. Rows come in date order, so the latest one wins.
+    if v_meta -> 'remember' = 'true'::jsonb and v_type <> 'salary_credit' and v_row.payee_key <> '' then
+      insert into public.payee_choices (
+        user_id, direction, payee_key, label, resolution_type, category_id, holding_id
+      )
+      values (
+        v_uid, v_row.direction, v_row.payee_key,
+        coalesce(nullif(trim(v_row.normalized_merchant), ''), v_row.payee_key), v_type,
+        case when v_type = 'expense' then v_row.category_id end,
+        case when v_type = 'investment_debit' then v_row.holding_id end
+      )
+      on conflict (user_id, direction, payee_key) do update
+      set label = excluded.label, resolution_type = excluded.resolution_type, category_id = excluded.category_id,
+          holding_id = excluded.holding_id, updated_at = now();
+    end if;
+  end loop;
+
+  select count(*) into v_waiting
+  from public.imported_transactions
+  where batch_id = p_batch_id and user_id = v_uid and review_status = 'pending';
+
+  v_result := jsonb_build_object(
+    'status',   'saved',
+    'saved',    v_saved,
+    'left_out', v_left_out,
+    'waiting',  v_waiting,
+    'salary',   v_salary
+  );
+
+  -- A repeated save changed nothing, so it must not restart the 7 days for undo or add an audit event.
+  if v_saved + v_left_out > 0 then
+    update public.import_batches b
+    set status         = case when v_waiting = 0 then 'committed' else 'reviewing' end::public.import_batch_status,
+        committed_at   = now(),
+        imported_count = c.imported,
+        skipped_count  = c.skipped
+    from (
+      select count(*) filter (where review_status = 'imported') as imported,
+             count(*) filter (where review_status = 'skipped')  as skipped
+      from public.imported_transactions
+      where batch_id = p_batch_id and user_id = v_uid
+    ) c
+    where b.id = p_batch_id and b.user_id = v_uid;
+
+    insert into public.audit_events (user_id, entity_type, entity_id, action, new_value_json)
+    values (v_uid, 'import_batches', p_batch_id, 'statement_import_commit', v_result);
+  end if;
+
+  -- endregion
+
+  return v_result;
+end;
+$$;
+
+revoke all on function public.commit_statement_import_batch(uuid, uuid[], jsonb) from public, anon;
+grant execute on function public.commit_statement_import_batch(uuid, uuid[], jsonb) to authenticated;
+
+commit;

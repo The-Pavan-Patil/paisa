@@ -657,6 +657,10 @@ export interface Database {
         Args: { p_month: string };
         Returns: string[];
       };
+      sip_fits: {
+        Args: { p_day: number; p_date: string };
+        Returns: boolean;
+      };
       stage_statement_import: {
         Args: { p_batch: Json; p_rows: Json };
         Returns: {
@@ -685,7 +689,8 @@ export interface Database {
               status: "salary_choice_needed";
               rows: { id: string; month: string; current_paise: number; statement_paise: number }[];
             }
-          | { status: "fund_name_needed"; ids: string[] }
+          | { status: "category_needed"; ids: string[] }
+          | { status: "holding_needed"; ids: string[] }
           | { status: "month_closed"; months: string[] }
           | { status: "rows_not_found"; ids: string[] };
       };

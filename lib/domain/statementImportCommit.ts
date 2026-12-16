@@ -22,7 +22,8 @@ export type CommitOutcome =
       status: "salary_choice_needed";
       rows: { id: string; month: string; currentPaise: number; statementPaise: number }[];
     }
-  | { status: "fund_name_needed"; ids: string[] }
+  | { status: "category_needed"; ids: string[] }
+  | { status: "holding_needed"; ids: string[] }
   | { status: "month_closed"; months: string[] }
   | { status: "rows_not_found"; ids: string[] };
 
