@@ -355,6 +355,7 @@ export interface Database {
           statement_to: string | null;
           opening_balance_paise: number | null;
           closing_balance_paise: number | null;
+          statement_check: Json;
           fetched_at: string;
           committed_at: string | null;
           status: ImportBatchStatus;
@@ -375,6 +376,7 @@ export interface Database {
           statement_to?: string | null;
           opening_balance_paise?: number | null;
           closing_balance_paise?: number | null;
+          statement_check?: Json;
           fetched_at?: string;
           committed_at?: string | null;
           status?: ImportBatchStatus;
@@ -395,6 +397,7 @@ export interface Database {
           statement_to?: string | null;
           opening_balance_paise?: number | null;
           closing_balance_paise?: number | null;
+          statement_check?: Json;
           fetched_at?: string;
           committed_at?: string | null;
           status?: ImportBatchStatus;
@@ -428,6 +431,7 @@ export interface Database {
           resolved_category_name: string | null;
           staging_meta: Json;
           dedup_key: string | null;
+          bank_ref: string | null;
           linked_table: string | null;
           linked_row_id: string | null;
           linked_expense_id: string | null;
@@ -456,6 +460,7 @@ export interface Database {
           resolved_category_name?: string | null;
           staging_meta?: Json;
           dedup_key?: string | null;
+          bank_ref?: string | null;
           linked_table?: string | null;
           linked_row_id?: string | null;
           linked_expense_id?: string | null;
@@ -484,6 +489,7 @@ export interface Database {
           resolved_category_name?: string | null;
           staging_meta?: Json;
           dedup_key?: string | null;
+          bank_ref?: string | null;
           linked_table?: string | null;
           linked_row_id?: string | null;
           linked_expense_id?: string | null;
@@ -533,6 +539,16 @@ export interface Database {
       reopen_months_from: {
         Args: { p_month: string };
         Returns: string[];
+      };
+      stage_statement_import: {
+        Args: { p_batch: Json; p_rows: Json };
+        Returns: {
+          batch_id: string;
+          total: number;
+          new: number;
+          repeats: number;
+          waiting: { batch_id: string; rows: number }[];
+        };
       };
     };
     Enums: {
