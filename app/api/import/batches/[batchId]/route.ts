@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Database } from "@/types/database";
 import { badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
+import { undoResponse } from "@/lib/http/undo-response";
 import { mergeFundName } from "@/lib/domain/stagingMeta";
 
 type ImportedTxnUpdate = Database["public"]["Tables"]["imported_transactions"]["Update"];
@@ -162,13 +163,8 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ batchId: st
   }
 
   try {
-    const result = await deleteStatementImportBatch(supabase, { userId: user.id, batchId: parsedId.data });
-    return NextResponse.json(result);
+    return undoResponse(await deleteStatementImportBatch(supabase, parsedId.data));
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "Delete failed";
-    if (msg.includes("7 days")) {
-      return badRequest(msg, { code: "undo_window_expired" });
-    }
-    return serverError(msg, { code: "delete_failed" });
+    return serverError(e instanceof Error ? e.message : "Delete failed", { code: "delete_failed" });
   }
 }

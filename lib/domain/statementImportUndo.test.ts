@@ -1,29 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
 import { undoStatementImportBatch } from "./statementImportUndo";
 
-describe("undoStatementImportBatch", () => {
-  it("returns noop when batch is not committed", async () => {
-    const supabase = {
-      from: vi.fn((table: string) => {
-        if (table === "import_batches") {
-          return {
-            select: () => ({
-              eq: () => ({
-                eq: () => ({
-                  maybeSingle: async () => ({
-                    data: { id: "b1", status: "reviewing", committed_at: null },
-                    error: null,
-                  }),
-                }),
-              }),
-            }),
-          };
-        }
-        throw new Error(`unexpected ${table}`);
-      }),
-    };
+const client = (result: unknown) => ({ rpc: vi.fn().mockResolvedValue(result) });
 
-    const r = await undoStatementImportBatch(supabase as never, { userId: "u1", batchId: "b1" });
-    expect(r.noop).toBe(true);
+describe("undoStatementImportBatch", () => {
+  it("passes on what the database did", async () => {
+    const supabase = client({ data: { status: "done", removed: 4 }, error: null });
+    expect(await undoStatementImportBatch(supabase as never, "b1")).toEqual({ status: "done", removed: 4 });
+    expect(supabase.rpc).toHaveBeenCalledWith("undo_statement_import_batch", { p_batch_id: "b1" });
+  });
+
+  it("reports a month closed during the undo", async () => {
+    const supabase = client({ data: null, error: { message: "month_closed:2026-10" } });
+    expect(await undoStatementImportBatch(supabase as never, "b1")).toEqual({
+      status: "month_closed",
+      months: ["2026-10"],
+    });
+  });
+
+  it("throws any other database error", async () => {
+    const supabase = client({ data: null, error: { message: "connection lost" } });
+    await expect(undoStatementImportBatch(supabase as never, "b1")).rejects.toThrow("connection lost");
   });
 });

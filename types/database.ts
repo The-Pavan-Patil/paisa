@@ -568,6 +568,22 @@ export interface Database {
           | { status: "month_closed"; months: string[] }
           | { status: "rows_not_found"; ids: string[] };
       };
+      undo_statement_import_batch: {
+        Args: { p_batch_id: string };
+        Returns:
+          | { status: "done"; removed: number }
+          | { status: "nothing_to_undo" }
+          | { status: "too_late" }
+          | { status: "month_closed"; months: string[] };
+      };
+      delete_statement_import_batch: {
+        Args: { p_batch_id: string };
+        Returns:
+          | { status: "done"; removed: number }
+          | { status: "nothing_to_undo" }
+          | { status: "too_late" }
+          | { status: "month_closed"; months: string[] };
+      };
     };
     Enums: {
       investment_kind: InvestmentKind;

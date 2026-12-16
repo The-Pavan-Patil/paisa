@@ -2,9 +2,9 @@ import { createClient } from "@/lib/supabase/server";
 import { closedMonthMessage } from "@/lib/domain/monthLock";
 import { commitStatementImportBatch, type CommitOutcome } from "@/lib/domain/statementImportCommit";
 import { NextResponse } from "next/server";
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { apiError, badRequest, serverError, unauthorized } from "@/lib/http/error";
+import { revalidateImportPages } from "@/lib/http/revalidate";
 
 const idSchema = z.string().uuid();
 
@@ -67,10 +67,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ batchId: strin
     return refusal(outcome);
   }
 
-  revalidatePath("/dashboard");
-  revalidatePath("/monthly");
-  revalidatePath("/imports");
-  revalidatePath("/portfolio");
-
+  revalidateImportPages();
   return NextResponse.json(outcome);
 }
