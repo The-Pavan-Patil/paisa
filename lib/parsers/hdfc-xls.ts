@@ -15,6 +15,8 @@ export type ParsedTransaction = {
   direction: "credit" | "debit";
   amount: number;
   closingBalanceSnapshot: number;
+  /** The bank's reference number without leading zeros; null when blank or all zeros. */
+  bankRef: string | null;
   suggestedType: SuggestedType;
   suggestedCategory: string | null;
   confidence: number;
@@ -22,13 +24,24 @@ export type ParsedTransaction = {
   fundNameHint?: string | null;
 };
 
+/** What the bank itself states at the end of the file. */
+export type StatementSummary = {
+  opening: number;
+  closing: number;
+  debitCount: number | null;
+  creditCount: number | null;
+};
+
 export type ParsedStatement = {
   bankName: string;
   accountHolder: string;
   statementFrom: string;
   statementTo: string;
-  openingBalance: number;
-  closingBalance: number;
+  /** Null unless the file states it. Never worked out from the rows, or the completeness check would always pass. */
+  openingBalance: number | null;
+  closingBalance: number | null;
+  /** Null unless the file states both balances. */
+  summary: StatementSummary | null;
   transactions: ParsedTransaction[];
 };
 
@@ -55,6 +68,18 @@ function cellNum(v: unknown): number {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   const n = Number(String(v).replace(/,/g, ""));
   return Number.isFinite(n) ? n : 0;
+}
+
+/** Like `cellNum`, but tells a missing or non-numeric cell apart from a zero. */
+function cellNumOrNull(v: unknown): number | null {
+  const s = cellStr(v).replace(/,/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseBankRef(v: unknown): string | null {
+  return cellStr(v).replace(/^0+/, "") || null;
 }
 
 function parseSheetDate(v: unknown): string | null {
@@ -240,7 +265,9 @@ function extractAccountHolder(rows: unknown[][]): string {
 
 function extractStatementRange(rows: unknown[][]): { from: string; to: string } {
   const blob = rows.slice(0, 25).map((r) => r.map(cellStr).join(" ")).join(" ");
-  const m = blob.match(/from\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s*to\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})/i);
+  const m = blob.match(
+    /from\s*:?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s*to\s*:?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})/i,
+  );
   if (m?.[1] && m[2]) {
     const a = normalizeAnyDate(m[1]);
     const b = normalizeAnyDate(m[2]);
@@ -264,41 +291,31 @@ function normalizeAnyDate(s: string): string | null {
   return null;
 }
 
-function parseSummaryBalances(rows: unknown[][], headerIdx: number): { opening: number; closing: number } {
-  let opening = 0;
-  let closing = 0;
-  for (let i = headerIdx + 1; i < rows.length; i++) {
-    const row = rows[i] ?? [];
-    const line = row.map(cellStr).join(" ").toUpperCase();
-    if (!line.trim()) continue;
-    const rowNums = row.map(cellNum);
-    const bigNums = rowNums.filter((n) => Math.abs(n) > 1);
-    if (line.includes("OPENING") && line.includes("BALANCE")) {
-      opening = bigNums[0] ?? opening;
-    }
-    if (line.includes("CLOSING") && line.includes("BALANCE")) {
-      closing = bigNums[bigNums.length - 1] ?? closing;
-    }
-    if (/OPENING.*BALANCE/i.test(line) && bigNums.length) opening = bigNums[0] ?? opening;
-    if (/CLOSING.*BALANCE/i.test(line) && bigNums.length) closing = bigNums[bigNums.length - 1] ?? closing;
+/**
+ * The value that belongs to a label in the summary. Older exports put it further right on the
+ * same row; current ones put it in the same column, one row below.
+ */
+function summaryValue(rows: unknown[][], start: number, label: RegExp): number | null {
+  for (let r = start; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    const col = row.findIndex((c) => label.test(cellStr(c)));
+    if (col < 0) continue;
+    const sameRow = row.slice(col + 1).map(cellNumOrNull).find((n) => n !== null);
+    return sameRow ?? cellNumOrNull(rows[r + 1]?.[col]);
   }
-  if (opening === 0 && closing === 0) {
-    for (let i = headerIdx + 1; i < rows.length; i++) {
-      const row = rows[i] ?? [];
-      const cells = row.map(cellStr);
-      const joined = cells.join("|").toUpperCase();
-      if (joined.includes("OPENING") && joined.includes("CLOSING")) {
-        const nums = row.map(cellNum);
-        const vals = nums.filter((n) => n !== 0);
-        if (vals.length >= 2) {
-          opening = vals[0]!;
-          closing = vals[vals.length - 1]!;
-          break;
-        }
-      }
-    }
-  }
-  return { opening, closing };
+  return null;
+}
+
+function parseSummary(rows: unknown[][], start: number): StatementSummary | null {
+  const opening = summaryValue(rows, start, /^opening\s+bal/i);
+  const closing = summaryValue(rows, start, /^closing\s+bal/i);
+  if (opening === null || closing === null) return null;
+  return {
+    opening,
+    closing,
+    debitCount: summaryValue(rows, start, /^dr\.?\s*count/i),
+    creditCount: summaryValue(rows, start, /^cr\.?\s*count/i),
+  };
 }
 
 function isAsteriskSeparator(value: string): boolean {
@@ -346,50 +363,45 @@ export function parseHdfcXls(
 
   const headerIdx = findHeaderRowIndex(rows);
   if (headerIdx < 0) {
-    return {
-      bankName,
-      accountHolder,
-      statementFrom: range.from,
-      statementTo: range.to,
-      openingBalance: 0,
-      closingBalance: 0,
-      transactions: [],
-    };
+    return { ...emptyStatement(bankName), accountHolder, statementFrom: range.from, statementTo: range.to };
   }
 
   const header = rows[headerIdx] ?? [];
   const ciDate = 0;
   const ciNarr = headerColIndex(header, "narration", "remarks");
+  const ciRef = headerColIndex(header, "ref.no", "ref no");
   const ciWithdraw = headerColIndex(header, "withdrawal");
   const ciDeposit = headerColIndex(header, "deposit");
   const ciClose = headerColIndex(header, "closing balance", "balance");
 
   const narrIdx = ciNarr >= 0 ? ciNarr : 1;
+  const refIdx = ciRef >= 0 ? ciRef : 2;
   const withdrawIdx = ciWithdraw >= 0 ? ciWithdraw : 4;
   const depositIdx = ciDeposit >= 0 ? ciDeposit : 5;
   const closeIdx = ciClose >= 0 ? ciClose : 6;
 
   const transactions: ParsedTransaction[] = [];
-  for (let r = headerIdx + 2; r < rows.length; r++) {
+  let summaryStart = headerIdx + 1;
+  for (let r = headerIdx + 1; r < rows.length; r++) {
     const row = rows[r] ?? [];
     const dateCell = cellStr(row[ciDate]);
     const narr = cellStr(row[narrIdx]);
 
-    if (!dateCell && !narr) break;
-    if (dateCell.startsWith("***") || isAsteriskSeparator(dateCell)) continue;
-    if (!narr || isAsteriskSeparator(narr) || narr.startsWith("***")) {
-      if (!dateCell) break;
+    if (!dateCell && !narr) {
+      // Blank rows may sit under the header. After a transaction, one ends the list.
+      if (transactions.length) break;
       continue;
     }
+    if (dateCell.startsWith("***") || isAsteriskSeparator(dateCell)) continue;
 
     const dateStr = parseSheetDate(row[ciDate]);
     if (!dateStr) continue;
 
-    const w = cellNum(row[withdrawIdx]);
-    const d = cellNum(row[depositIdx]);
-    const direction: "credit" | "debit" = d > 0 ? "credit" : "debit";
-    const amount = direction === "credit" ? d : w;
-    if (!amount || amount <= 0) continue;
+    // HDFC prints money coming back as a negative withdrawal, so the sign decides the direction.
+    const signed = cellNum(row[depositIdx]) || -cellNum(row[withdrawIdx]);
+    if (!signed) continue;
+    const direction: "credit" | "debit" = signed > 0 ? "credit" : "debit";
+    const amount = Math.abs(signed);
 
     const closingSnapshot = cellNum(row[closeIdx]);
 
@@ -405,27 +417,17 @@ export function parseHdfcXls(
       direction,
       amount,
       closingBalanceSnapshot: closingSnapshot,
+      bankRef: parseBankRef(row[refIdx]),
       suggestedType: cls.suggestedType,
       suggestedCategory: cls.suggestedCategory,
       confidence: cls.confidence,
       requiresFundName: cls.requiresFundName,
       fundNameHint: cls.fundNameHint ?? null,
     });
+    summaryStart = r + 1;
   }
 
-  let { opening, closing } = parseSummaryBalances(rows, headerIdx);
-  if (opening === 0 && transactions.length) {
-    const first = transactions[0]!;
-    if (first.direction === "credit") {
-      opening = first.closingBalanceSnapshot - first.amount;
-    } else {
-      opening = first.closingBalanceSnapshot + first.amount;
-    }
-  }
-  if (closing === 0 && transactions.length) {
-    closing = transactions[transactions.length - 1]!.closingBalanceSnapshot;
-  }
-
+  const summary = parseSummary(rows, summaryStart);
   const statementFrom = range.from || transactions[0]?.date || "";
   const statementTo = range.to || transactions[transactions.length - 1]?.date || "";
 
@@ -434,8 +436,9 @@ export function parseHdfcXls(
     accountHolder,
     statementFrom,
     statementTo,
-    openingBalance: opening,
-    closingBalance: closing,
+    openingBalance: summary?.opening ?? null,
+    closingBalance: summary?.closing ?? null,
+    summary,
     transactions,
   };
 }
@@ -446,8 +449,9 @@ function emptyStatement(bank: string): ParsedStatement {
     accountHolder: "",
     statementFrom: "",
     statementTo: "",
-    openingBalance: 0,
-    closingBalance: 0,
+    openingBalance: null,
+    closingBalance: null,
+    summary: null,
     transactions: [],
   };
 }

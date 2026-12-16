@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import { parseHdfcXls } from "../hdfc-xls";
+import { buildHdfcWorkbook, type FixtureTxn } from "./hdfc-fixture";
 
 function buildHdfcFixtureWorkbook(opts: { employerName: string }) {
   const rows: unknown[][] = [];
@@ -97,8 +98,8 @@ describe("parseHdfcXls", () => {
     rows[19] = ["********************************************************************************************************************************************************************************************"];
     rows[20] = ["Date", "Narration", "Chq./Ref.No.", "Value Dt", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance"];
     rows[21] = ["********", "**********************************", "************", "********", "******************", "******************", "******************"];
-    rows[22] = ["02/05/26", "UPI-PAVAN VINAYAK PATIL-THEPAVANPATIL@AXL-REF", "", "02/05/26", "", 8000, 8129];
-    rows[23] = ["03/05/26", "ACH D- T05153100925012726-MANDATE", "", "03/05/26", 7700, "", 429];
+    rows[22] = ["02/05/26", "UPI-ASHA MENON-ASHA.MENON@EXAMPLE-REF", "", "02/05/26", "", 8000, 8129];
+    rows[23] = ["03/05/26", "ACH D- T00001000000000001-MANDATE", "", "03/05/26", 7700, "", 429];
     rows[24] = [""];
     const ws = XLSX.utils.aoa_to_sheet(rows);
     const wb = XLSX.utils.book_new();
@@ -123,5 +124,95 @@ describe("parseHdfcXls", () => {
     const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
     const parsed = parseHdfcXls(buf);
     expect(parsed.transactions[0]?.requiresFundName).toBe(true);
+  });
+});
+
+describe("parseHdfcXls on the real HDFC layout", () => {
+  const base = {
+    txns: [
+      { date: "03/11/26", text: "UPI-CORNER SHOP-SHOP@EXAMPLE-PAYMENT", ref: "0000000000300001", withdrawal: 300 },
+      { date: "09/11/26", text: "UPI-CORNER SHOP-SHOP@EXAMPLE-PAYMENT", ref: "0000000000300002", withdrawal: 100 },
+      { date: "17/11/26", text: "POS 1234 CORNER SHOP", ref: "0000000000300003", withdrawal: 5.25 },
+    ] satisfies FixtureTxn[],
+    opening: 1000,
+    from: "01/11/2026",
+    to: "30/11/2026",
+  };
+
+  it("keeps the first transaction when there is no separator row", () => {
+    const p = parseHdfcXls(buildHdfcWorkbook({ ...base, separator: false }));
+    expect(p.transactions).toHaveLength(base.txns.length);
+    expect(p.transactions[0]?.amount).toBe(300);
+  });
+
+  it("reads a negative withdrawal as a credit", () => {
+    const ref = "0000000000577001";
+    const p = parseHdfcXls(
+      buildHdfcWorkbook({
+        ...base,
+        txns: [
+          { date: "18/11/26", text: "POS 1234 BOOK SHOP", ref, withdrawal: 120.5 },
+          { date: "18/11/26", text: "POS 1234 BOOK SHOP FEE", ref, withdrawal: 5.25 },
+          { date: "18/11/26", text: "POS 1234 BOOK SHOP", ref, withdrawal: -120.5 },
+        ],
+      }),
+    );
+    expect(p.transactions.map((t) => [t.direction, t.amount])).toEqual([
+      ["debit", 120.5],
+      ["debit", 5.25],
+      ["credit", 120.5],
+    ]);
+    expect(p.transactions[2]?.suggestedType).toBe("additional_credit");
+  });
+
+  it("reads a negative deposit as a debit", () => {
+    const p = parseHdfcXls(
+      buildHdfcWorkbook({ ...base, txns: [{ date: "18/11/26", text: "INTEREST REVERSAL", deposit: -12 }] }),
+    );
+    expect(p.transactions.map((t) => [t.direction, t.amount])).toEqual([["debit", 12]]);
+  });
+
+  it("reads the bank reference without leading zeros, and null when it is all zeros", () => {
+    const p = parseHdfcXls(
+      buildHdfcWorkbook({
+        ...base,
+        txns: [
+          { date: "18/11/26", text: "POS 1234 BOOK SHOP", ref: "0000000000577001", withdrawal: 120.5 },
+          { date: "19/11/26", text: "ATM CASH", ref: "000000000000000", withdrawal: 500 },
+        ],
+      }),
+    );
+    expect(p.transactions.map((t) => t.bankRef)).toEqual(["577001", null]);
+  });
+
+  it("has no bank reference when the cell is blank", () => {
+    const p = parseHdfcXls(
+      buildHdfcWorkbook({ ...base, txns: [{ date: "18/11/26", text: "ATM CASH", withdrawal: 500 }] }),
+    );
+    expect(p.transactions[0]?.bankRef).toBeNull();
+  });
+
+  it("reads the stated range even when no transaction falls on its ends", () => {
+    const p = parseHdfcXls(buildHdfcWorkbook(base));
+    expect([p.statementFrom, p.statementTo]).toEqual(["2026-11-01", "2026-11-30"]);
+  });
+
+  it("reads balances and counts from the summary block", () => {
+    const p = parseHdfcXls(buildHdfcWorkbook(base));
+    expect(p.summary).toEqual({ opening: 1000, closing: 594.75, debitCount: 3, creditCount: 0 });
+    expect([p.openingBalance, p.closingBalance]).toEqual([1000, 594.75]);
+  });
+
+  it("reads an opening balance of zero", () => {
+    const p = parseHdfcXls(
+      buildHdfcWorkbook({ ...base, opening: 0, txns: [{ date: "03/11/26", text: "CASH DEPOSIT", deposit: 50 }] }),
+    );
+    expect(p.summary).toEqual({ opening: 0, closing: 50, debitCount: 0, creditCount: 1 });
+  });
+
+  it("has no summary when the file does not state one", () => {
+    const p = parseHdfcXls(buildHdfcWorkbook({ ...base, summary: false }));
+    expect(p.summary).toBeNull();
+    expect([p.openingBalance, p.closingBalance]).toEqual([null, null]);
   });
 });

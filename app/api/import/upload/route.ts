@@ -112,8 +112,8 @@ export async function POST(req: Request) {
       raw_count: parsed.transactions.length,
       statement_from: parsed.statementFrom || null,
       statement_to: parsed.statementTo || null,
-      opening_balance_paise: rupeesToPaise(parsed.openingBalance),
-      closing_balance_paise: rupeesToPaise(parsed.closingBalance),
+      opening_balance_paise: parsed.openingBalance === null ? null : rupeesToPaise(parsed.openingBalance),
+      closing_balance_paise: parsed.closingBalance === null ? null : rupeesToPaise(parsed.closingBalance),
     })
     .select("id")
     .single();
