@@ -36,15 +36,19 @@ export function rowAccessText(access: RowAccess, txnDate: string): string | null
   }
 }
 
+/** It has no type yet, or misses the category or holding that a save needs. */
+export function isUnfinished(row: Pick<Sorted, "type" | "category" | "holdingId">): boolean {
+  if (row.type === "pending") return true;
+  return (row.type === "expense" && !row.category) || (row.type === "investment_debit" && !row.holdingId);
+}
+
 export type ReviewGroup = "needs_you" | "ready" | "left_out";
 
 /** Where the review sheet lists a row. `sorted` is null once the row is saved, left out or a repeat. */
 export function reviewGroup(row: { review_status: string; sorted: Sorted | null }): ReviewGroup {
   if (!row.sorted) return row.review_status === "imported" ? "ready" : "left_out";
-  const { type, category, holdingId, sure, flag } = row.sorted;
-  const unfinished =
-    type === "pending" || (type === "expense" && !category) || (type === "investment_debit" && !holdingId);
-  if (!sure || unfinished) return "needs_you";
+  const { type, sure, flag } = row.sorted;
+  if (!sure || isUnfinished(row.sorted)) return "needs_you";
   return type === "own_transfer" || type === "ignore" || flag === "confirms_salary" ? "left_out" : "ready";
 }
 

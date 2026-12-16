@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   batchPeriodText,
+  reviewCountText,
   salaryQuestionText,
   saveResultText,
   statementCheckText,
@@ -122,6 +123,20 @@ describe("saveResultText", () => {
         salary: [{ month: "2026-11", outcome: "set", movedPaise: 450_000 }],
       }),
     ).toBe("1 row saved. Salary for November 2026 was set from the statement. The ₹4,500 saved earlier is now extra credit.");
+  });
+});
+
+describe("reviewCountText", () => {
+  it.each([
+    [71, 7, 6, "71 to save, 7 to leave out. 6 still need you."],
+    [71, 7, 1, "71 to save, 7 to leave out. 1 still needs you."],
+    [71, 7, 0, "71 to save, 7 to leave out."],
+    [71, 0, 6, "71 to save. 6 still need you."],
+    [0, 7, 6, "7 to leave out. 6 still need you."],
+    [0, 0, 6, "Nothing ticked yet. 6 still need you."],
+    [0, 0, 0, "Nothing ticked yet."],
+  ])("counts %i to save, %i to leave out and %i open", (save, leaveOut, needYou, text) => {
+    expect(reviewCountText({ save, leaveOut, needYou })).toBe(text);
   });
 });
 

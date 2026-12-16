@@ -91,6 +91,14 @@ export function saveResultText(o: Extract<CommitOutcome, { status: "saved" }>): 
   return parts.join(" ");
 }
 
+/** Above the Save button: "71 to save, 7 to leave out. 6 still need you." */
+export function reviewCountText(c: { save: number; leaveOut: number; needYou: number }): string {
+  const ticked = [c.save ? `${c.save} to save` : null, c.leaveOut ? `${c.leaveOut} to leave out` : null];
+  const parts = [`${ticked.filter(Boolean).join(", ") || "Nothing ticked yet"}.`];
+  if (c.needYou) parts.push(`${c.needYou} still ${c.needYou === 1 ? "needs" : "need"} you.`);
+  return parts.join(" ");
+}
+
 /** Asked on a salary row when the month's salary is set to another amount. */
 export function salaryQuestionText(q: { month: string; currentPaise: number; statementPaise: number }): string {
   return `Your salary for ${formatMonthLabel(q.month)} is ${formatPaise(q.currentPaise)}. The statement shows ${formatPaise(q.statementPaise)}.`;
