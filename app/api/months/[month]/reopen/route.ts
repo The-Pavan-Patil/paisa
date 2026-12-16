@@ -48,6 +48,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ month: string 
     return unauthorized();
   }
 
-  await reopenMonth(supabase, { userId: user.id, month: parsed.data });
+  await reopenMonth(supabase, { month: parsed.data });
   return NextResponse.json({ ok: true });
 }

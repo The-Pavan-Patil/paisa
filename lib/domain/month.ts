@@ -3,6 +3,7 @@ import type { DbClient } from "@/types/supabase";
 import { addMonths, toPgMonthDate } from "@/lib/month";
 import { computeMonthSummaryFromRows } from "@/lib/calculations/monthSummary";
 import { parsePaise } from "@/lib/money";
+import { loadClosedMonths } from "@/lib/domain/monthLock";
 
 export interface MonthCloseResult {
   carryForwardId: string;
@@ -10,24 +11,14 @@ export interface MonthCloseResult {
   amountPaise: number;
 }
 
+/** The months a reopen would reopen, oldest first: the month itself and every later closed one. */
 export async function previewReopenImpact(
   supabase: DbClient,
   params: { userId: string; month: string },
-): Promise<{ willDeleteCarryId: string | null; destinationMonth: string }> {
-  const monthDate = toPgMonthDate(params.month);
-  const { data } = await supabase
-    .from("carry_forward_entries")
-    .select("id, destination_month")
-    .eq("user_id", params.userId)
-    .eq("origin_month", monthDate)
-    .maybeSingle();
-
-  return {
-    willDeleteCarryId: data?.id ?? null,
-    destinationMonth: data?.destination_month
-      ? data.destination_month.slice(0, 7)
-      : addMonths(params.month, 1),
-  };
+): Promise<{ months: string[] }> {
+  const closed = await loadClosedMonths(supabase, params.userId);
+  if (!closed.includes(params.month)) return { months: [] };
+  return { months: closed.filter((m) => m >= params.month) };
 }
 
 export async function closeMonth(
@@ -52,15 +43,7 @@ export async function closeMonth(
   }
 
   if (existingCarry) {
-    await supabase.from("month_locks").upsert(
-      {
-        user_id: params.userId,
-        month: monthDate,
-        locked_by: params.userId,
-        reason: "month_close",
-      },
-      { onConflict: "user_id,month" },
-    );
+    await lockMonth(supabase, params.userId, monthDate);
 
     await supabase.from("audit_events").insert({
       user_id: params.userId,
@@ -92,15 +75,7 @@ export async function closeMonth(
     throw new Error(error?.message ?? "Failed to insert carry forward");
   }
 
-  await supabase.from("month_locks").upsert(
-    {
-      user_id: params.userId,
-      month: monthDate,
-      locked_by: params.userId,
-      reason: "month_close",
-    },
-    { onConflict: "user_id,month" },
-  );
+  await lockMonth(supabase, params.userId, monthDate);
 
   await supabase.from("audit_events").insert({
     user_id: params.userId,
@@ -121,32 +96,23 @@ export async function closeMonth(
   };
 }
 
-export async function reopenMonth(
-  supabase: DbClient,
-  params: { userId: string; month: string },
-): Promise<void> {
-  const monthDate = toPgMonthDate(params.month);
-
-  const { data: carry } = await supabase
-    .from("carry_forward_entries")
-    .select("id")
-    .eq("user_id", params.userId)
-    .eq("origin_month", monthDate)
-    .maybeSingle();
-
-  if (carry?.id) {
-    await supabase.from("carry_forward_entries").delete().eq("id", carry.id);
+async function lockMonth(supabase: DbClient, userId: string, monthDate: string): Promise<void> {
+  const { error } = await supabase.from("month_locks").upsert(
+    { user_id: userId, month: monthDate, locked_by: userId, reason: "month_close" },
+    { onConflict: "user_id,month" },
+  );
+  if (error) {
+    throw new Error(error.message);
   }
+}
 
-  await supabase.from("month_locks").delete().eq("user_id", params.userId).eq("month", monthDate);
-
-  await supabase.from("audit_events").insert({
-    user_id: params.userId,
-    entity_type: "month",
-    entity_id: null,
-    action: "month_reopened",
-    old_value_json: { carry_forward_id: carry?.id ?? null } as unknown as Json,
-  });
+/** Reopens the month and every later closed one in one transaction. Returns the months reopened. */
+export async function reopenMonth(supabase: DbClient, params: { month: string }): Promise<string[]> {
+  const { data, error } = await supabase.rpc("reopen_months_from", { p_month: toPgMonthDate(params.month) });
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? []).map((m) => m.slice(0, 7));
 }
 
 async function loadMonthSummaryInput(

@@ -530,6 +530,10 @@ export interface Database {
         Args: { p_user_id: string };
         Returns: { kind: InvestmentKind; total_paise: number }[];
       };
+      reopen_months_from: {
+        Args: { p_month: string };
+        Returns: string[];
+      };
     };
     Enums: {
       investment_kind: InvestmentKind;

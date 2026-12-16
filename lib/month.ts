@@ -32,3 +32,8 @@ export function monthTxnDateRange(month: string): { from: string; toExclusive: s
     toExclusive: toPgMonthDate(addMonths(month, 1)),
   };
 }
+
+/** "2026-10" → "October 2026" */
+export function formatMonthLabel(month: string): string {
+  return parseMonthKey(month).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+}

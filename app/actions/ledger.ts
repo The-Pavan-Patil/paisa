@@ -13,6 +13,13 @@ import { toPgMonthDate } from "@/lib/month";
 import { rupeesToPaise } from "@/lib/money";
 import type { InvestmentKind } from "@/types/database";
 import { closeMonth } from "@/lib/domain/month";
+import { ledgerErrorMessage } from "@/lib/domain/monthLock";
+
+function assertSaved(error: { message: string } | null): void {
+  if (error) {
+    throw new Error(ledgerErrorMessage(error));
+  }
+}
 
 function firstZodMessage(err: import("zod").ZodError): string {
   const issue = err.issues[0];
@@ -32,7 +39,7 @@ export async function upsertSalary(month: string, rupees: number) {
     throw new Error("Unauthorized");
   }
 
-  await supabase.from("monthly_salary").upsert(
+  const { error } = await supabase.from("monthly_salary").upsert(
     {
       user_id: user.id,
       month: toPgMonthDate(parsed.data.month),
@@ -41,6 +48,7 @@ export async function upsertSalary(month: string, rupees: number) {
     },
     { onConflict: "user_id,month" },
   );
+  assertSaved(error);
 
   revalidatePath("/dashboard");
   revalidatePath("/monthly");
@@ -59,13 +67,14 @@ export async function addCredit(month: string, rupees: number, description: stri
     throw new Error("Unauthorized");
   }
 
-  await supabase.from("additional_credit_entries").insert({
+  const { error } = await supabase.from("additional_credit_entries").insert({
     user_id: user.id,
     month: toPgMonthDate(parsed.data.month),
     amount_paise: rupeesToPaise(parsed.data.rupees),
     description: parsed.data.description,
     source: "manual",
   });
+  assertSaved(error);
 
   revalidatePath("/monthly");
   revalidatePath("/dashboard");
@@ -84,7 +93,7 @@ export async function addExpense(month: string, rupees: number, merchant: string
     throw new Error("Unauthorized");
   }
 
-  await supabase.from("expense_entries").insert({
+  const { error } = await supabase.from("expense_entries").insert({
     user_id: user.id,
     month: toPgMonthDate(parsed.data.month),
     amount_paise: rupeesToPaise(parsed.data.rupees),
@@ -92,6 +101,7 @@ export async function addExpense(month: string, rupees: number, merchant: string
     category_id: parsed.data.categoryId,
     source: "manual",
   });
+  assertSaved(error);
 
   revalidatePath("/monthly");
   revalidatePath("/dashboard");
@@ -116,7 +126,7 @@ export async function addInvestment(
     throw new Error("Unauthorized");
   }
 
-  await supabase.from("investment_entries").insert({
+  const { error } = await supabase.from("investment_entries").insert({
     user_id: user.id,
     month: toPgMonthDate(parsed.data.month),
     amount_paise: rupeesToPaise(parsed.data.rupees),
@@ -125,6 +135,7 @@ export async function addInvestment(
     scheme_code: parsed.data.schemeCode ?? null,
     source: "manual",
   });
+  assertSaved(error);
 
   revalidatePath("/monthly");
   revalidatePath("/dashboard");
@@ -144,7 +155,11 @@ export async function closeMonthAction(month: string) {
     throw new Error("Unauthorized");
   }
 
-  await closeMonth(supabase, { userId: user.id, month: mk.data });
+  try {
+    await closeMonth(supabase, { userId: user.id, month: mk.data });
+  } catch (e) {
+    throw new Error(e instanceof Error ? ledgerErrorMessage(e) : "Could not close the month");
+  }
   revalidatePath("/monthly");
   revalidatePath("/dashboard");
 }

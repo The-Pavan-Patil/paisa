@@ -20,7 +20,7 @@ export async function reopenMonthConfirmedForm(formData: FormData) {
     throw new Error("Unauthorized");
   }
 
-  await reopenMonth(supabase, { userId: user.id, month: mk.data });
+  await reopenMonth(supabase, { month: mk.data });
   revalidatePath("/dashboard");
   revalidatePath("/monthly");
   revalidatePath("/settings");

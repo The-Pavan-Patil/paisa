@@ -101,3 +101,24 @@ describe("ledger server actions: input validation (audit H4 + H5)", () => {
     });
   });
 });
+
+describe("ledger server actions: database errors", () => {
+  const writes: [string, () => Promise<void>, "insert" | "upsert"][] = [
+    ["upsertSalary", () => upsertSalary("2026-10", 50000), "upsert"],
+    ["addCredit", () => addCredit("2026-10", 1000, "Refund"), "insert"],
+    ["addExpense", () => addExpense("2026-10", 200, "Coffee", "00000000-0000-0000-0000-000000000001"), "insert"],
+    ["addInvestment", () => addInvestment("2026-10", 5000, "mutual_fund", "Example Fund"), "insert"],
+  ];
+
+  for (const [name, write, method] of writes) {
+    it(`${name} says which month is closed`, async () => {
+      stubs[method].mockResolvedValueOnce({ data: null, error: { message: "month_closed:2026-10" } });
+      await expect(write()).rejects.toThrow("October 2026 is closed. Reopen it to make changes.");
+    });
+
+    it(`${name} passes on any other database error`, async () => {
+      stubs[method].mockResolvedValueOnce({ data: null, error: { message: "connection lost" } });
+      await expect(write()).rejects.toThrow("connection lost");
+    });
+  }
+});
