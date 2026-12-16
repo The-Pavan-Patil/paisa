@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { checkStatement } from "@/lib/domain/statementCheck";
 import { assignRowKeys, toKeyableRow } from "@/lib/domain/statementRowKey";
 import { parseHdfcXls } from "@/lib/parsers/hdfc-xls";
+import { readPayee } from "@/lib/sorting/payee";
 
 /**
  * Runs only against files you name yourself, and they never belong in the repo:
@@ -26,6 +27,22 @@ describe.skipIf(!process.env.PAISA_STATEMENTS)("real statements", () => {
         new Set([...assignRowKeys(rows.slice(0, cut)), ...all]).size,
       ).filter((size) => size !== rows.length).length;
       expect(badCuts).toBe(0);
+    });
+
+    it(`file ${i + 1} gives every UPI ID one payee key`, () => {
+      const rows = parseHdfcXls(readFileSync(path)).transactions;
+      const keysById = new Map<string, Set<string | null>>();
+      const idsByKey = new Map<string | null, Set<string>>();
+      for (const { narrationRaw } of rows) {
+        const id = /^UPI-/i.test(narrationRaw) ? narrationRaw.split("-").find((p) => p.includes("@")) : undefined;
+        if (!id || /X{4,}|\*/i.test(id)) continue;
+        const { key } = readPayee(narrationRaw);
+        keysById.set(id, (keysById.get(id) ?? new Set()).add(key));
+        idsByKey.set(key, (idsByKey.get(key) ?? new Set()).add(id));
+      }
+      const shared = [...idsByKey.values()].filter((ids) => ids.size > 1).length;
+      console.log(`file ${i + 1}: ${rows.length} rows, ${shared} keys shared by more than one UPI ID`);
+      expect([...keysById.values()].filter((keys) => keys.size !== 1).length).toBe(0);
     });
   });
 });
