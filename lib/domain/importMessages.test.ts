@@ -51,20 +51,30 @@ describe("statementCheckText", () => {
   });
 
   it("reports missing rows and the difference", () => {
-    expect(statementCheckText({ status: "mismatch", differencePaise: 12050, rowsRead: 56, rowsListed: 57 })).toBe(
+    expect(statementCheckText({ status: "mismatch", differencePaise: 12050, rowsRead: 56, rowsListed: 57, rowsOutside: 0 })).toBe(
       "Some rows may be missing. The bank lists 57 rows and Paisa read 56. The balances differ by ₹120.50.",
     );
   });
 
   it("leaves out the row count when the bank gives none, or it agrees", () => {
     const text = "Some rows may be missing. The balances differ by ₹120.50.";
-    expect(statementCheckText({ status: "mismatch", differencePaise: -12050, rowsRead: 56, rowsListed: null })).toBe(text);
-    expect(statementCheckText({ status: "mismatch", differencePaise: -12050, rowsRead: 56, rowsListed: 56 })).toBe(text);
+    expect(statementCheckText({ status: "mismatch", differencePaise: -12050, rowsRead: 56, rowsListed: null, rowsOutside: 0 })).toBe(text);
+    expect(statementCheckText({ status: "mismatch", differencePaise: -12050, rowsRead: 56, rowsListed: 56, rowsOutside: 0 })).toBe(text);
   });
 
   it("leaves out the balances when they agree", () => {
-    expect(statementCheckText({ status: "mismatch", differencePaise: 0, rowsRead: 55, rowsListed: 57 })).toBe(
+    expect(statementCheckText({ status: "mismatch", differencePaise: 0, rowsRead: 55, rowsListed: 57, rowsOutside: 0 })).toBe(
       "Some rows may be missing. The bank lists 57 rows and Paisa read 55.",
+    );
+  });
+
+  it("warns about rows dated outside the statement", () => {
+    const check = { status: "mismatch", differencePaise: 0, rowsRead: 57, rowsListed: 57 } as const;
+    expect(statementCheckText({ ...check, rowsOutside: 1 })).toBe(
+      "1 row is dated outside this statement's dates. Check its date before saving.",
+    );
+    expect(statementCheckText({ ...check, rowsRead: 56, rowsOutside: 2 })).toBe(
+      "Some rows may be missing. The bank lists 57 rows and Paisa read 56. 2 rows are dated outside this statement's dates. Check their dates before saving.",
     );
   });
 

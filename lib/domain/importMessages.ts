@@ -51,12 +51,18 @@ export function statementCheckText(c: StatementCheck): string | null {
   if (c.status === "unknown") {
     return "Paisa could not check this file for missing rows, because it has no summary.";
   }
-  const parts = ["Some rows may be missing."];
-  if (c.rowsListed !== null && c.rowsListed !== c.rowsRead) {
+  const parts: string[] = [];
+  const countDiffers = c.rowsListed !== null && c.rowsListed !== c.rowsRead;
+  if (countDiffers || c.differencePaise !== 0) parts.push("Some rows may be missing.");
+  if (c.rowsListed !== null && countDiffers) {
     parts.push(`The bank lists ${rowsText(c.rowsListed)} and Paisa read ${c.rowsRead}.`);
   }
   if (c.differencePaise !== 0) {
     parts.push(`The balances differ by ${formatPaise(Math.abs(c.differencePaise))}.`);
+  }
+  if (c.rowsOutside) {
+    const [are, dates] = c.rowsOutside === 1 ? ["is", "its date"] : ["are", "their dates"];
+    parts.push(`${rowsText(c.rowsOutside)} ${are} dated outside this statement's dates. Check ${dates} before saving.`);
   }
   return parts.join(" ");
 }

@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { parseHdfcXls, type ParsedStatement } from "@/lib/parsers/hdfc-xls";
-import { checkStatement } from "@/lib/domain/statementCheck";
+import { checkStatement, impossibleDate } from "@/lib/domain/statementCheck";
 import { buildStagingRows } from "@/lib/domain/statementStaging";
 import type { UploadResult } from "@/lib/domain/importMessages";
 import { rupeesToPaise } from "@/lib/money";
@@ -79,6 +79,12 @@ export async function POST(req: Request) {
   }
   if (!parsed.transactions.length) {
     return badRequest("No transactions found in this file.", { code: "no_transactions" });
+  }
+  const badDate = impossibleDate(parsed.transactions);
+  if (badDate) {
+    return badRequest(`This file has a date that Paisa could not read (${badDate}). Nothing was stored.`, {
+      code: "unreadable_dates",
+    });
   }
 
   const months = parsed.transactions.map((t) => t.date.slice(0, 7)).sort();

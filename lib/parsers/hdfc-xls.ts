@@ -428,8 +428,9 @@ export function parseHdfcXls(
   }
 
   const summary = parseSummary(rows, summaryStart);
-  const statementFrom = range.from || transactions[0]?.date || "";
-  const statementTo = range.to || transactions[transactions.length - 1]?.date || "";
+  const dates = transactions.map((t) => t.date).sort();
+  const statementFrom = range.from || dates[0] || "";
+  const statementTo = range.to || dates[dates.length - 1] || "";
 
   return {
     bankName,

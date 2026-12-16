@@ -6,6 +6,8 @@
 -- 2  Row counts, to compare with the backup and again after the migrations.
 -- 3  Saved entries whose month is not the month of their bank row. Nothing moves them automatically.
 -- 4  Closed months. After stage 1 the database refuses changes to them.
+-- 5  Salary rows the old import added as extra credit in a month that already has a salary. The same amount
+--    twice means the salary is counted twice. A different amount may be a real second payment.
 
 with entries as (
   select 'monthly_salary' as tbl, id, month, amount_paise from public.monthly_salary
@@ -24,6 +26,14 @@ wrong_month as (
   join entries e on e.tbl = t.linked_table and e.id = t.linked_row_id
   where t.review_status = 'imported'
     and e.month <> date_trunc('month', t.txn_date::timestamp)::date
+),
+salary_twice as (
+  select to_char(c.month, 'YYYY-MM') as item,
+         to_char(c.amount_paise / 100.0, 'FM999999999990.00') || ' as extra credit, salary is '
+           || to_char(s.amount_paise / 100.0, 'FM999999999990.00') as detail
+  from public.additional_credit_entries c
+  join public.monthly_salary s on s.user_id = c.user_id and s.month = c.month
+  where c.source = 'statement_import' and c.description like 'Salary (import): %'
 ),
 report (section, sort, item, detail) as (
   select '1 database', 1, 'unique index on repeated rows',
@@ -51,6 +61,9 @@ report (section, sort, item, detail) as (
 
   union all select '4 closed months', 1, to_char(month, 'YYYY-MM'), '' from public.month_locks
   union all select '4 closed months', 1, 'none', '' where not exists (select 1 from public.month_locks)
+
+  union all select '5 salary also added as extra credit', 1, item, detail from salary_twice
+  union all select '5 salary also added as extra credit', 1, 'none', '' where not exists (select 1 from salary_twice)
 )
 select section, item, detail
 from report

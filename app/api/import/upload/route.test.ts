@@ -106,6 +106,17 @@ describe("POST /api/import/upload", () => {
     expect(stubs.rpc).not.toHaveBeenCalled();
   });
 
+  it("refuses a file with a date that does not exist, and stores nothing", async () => {
+    const txns = [{ date: "12/18/26", text: "UPI-CORNER SHOP-SHOP@EXAMPLE-THINGS", ref: "1", withdrawal: 10 }];
+    const { status, json } = await upload(buildHdfcWorkbook({ ...december, txns }));
+    expect(status).toBe(400);
+    expect(json.error).toEqual({
+      code: "unreadable_dates",
+      message: "This file has a date that Paisa could not read (2026-18-12). Nothing was stored.",
+    });
+    expect(stubs.rpc).not.toHaveBeenCalled();
+  });
+
   it("refuses a damaged file with a clear message", async () => {
     const whole = buildHdfcWorkbook({ ...december, txns: DECEMBER });
     const { status, json } = await upload(whole.subarray(0, whole.length / 2));

@@ -81,6 +81,7 @@ describe("stage 1 go-live", () => {
         "2 rows | imported_transactions | 0",
         "3 saved under another month | none | ",
         "4 closed months | none | ",
+        "5 salary also added as extra credit | none | ",
       ]);
     } finally {
       await fresh.drop();
@@ -99,10 +100,13 @@ describe("stage 1 go-live", () => {
          insert into public.imported_transactions
            (batch_id, user_id, upstream_txn_id, txn_date, amount_paise, direction, resolution_type, review_status, dedup_key)
          values ('${batch}', '${user}', gen_random_uuid()::text, '2026-11-30', 45050, 'debit', 'expense', 'pending', 'old-1'),
-                ('${batch}', '${user}', gen_random_uuid()::text, '2026-12-01', 20000, 'debit', 'expense', 'pending', 'old-2');
+                ('${batch}', '${user}', gen_random_uuid()::text, '2026-12-01', 20000, 'debit', 'expense', 'pending', 'old-2'),
+                ('${batch}', '${user}', gen_random_uuid()::text, '2026-12-04', 8500000, 'credit', 'salary_credit', 'pending', 'old-3');
+         insert into public.monthly_salary (user_id, month, amount_paise) values ('${user}', '2026-12-01', 8500000);
          insert into public.month_locks (user_id, month) values ('${user}', '2026-10-01')`,
       );
-      // The function that is live today files both rows under the month picked at upload.
+      // The function that is live today files every row under the month picked at upload, and adds a salary
+      // that is already set as extra credit.
       await old.exec(
         user,
         `select public.commit_statement_import_batch('${user}', '${batch}', '2026-12-01',
@@ -114,15 +118,16 @@ describe("stage 1 go-live", () => {
         "1 database | commit function | p_user_id uuid, p_batch_id uuid, p_batch_month date, p_ids uuid[]",
       );
       expect(before).toContain("2 rows | expense_entries | 2");
-      expect(before.filter((r) => /^[34]/.test(r))).toEqual([
+      expect(before.filter((r) => /^[345]/.test(r))).toEqual([
         "3 saved under another month | 2026-11-30 | 450.50 in expense_entries, saved under 2026-12",
         "4 closed months | 2026-10 | ",
+        "5 salary also added as extra credit | 2026-12 | 85000.00 as extra credit, salary is 85000.00",
       ]);
 
       await old.migrateFrom(STAGE_1);
       const after = await report(old);
       expect(after).toContain("1 database | commit function | p_batch_id uuid, p_ids uuid[], p_salary_choices jsonb");
-      expect(after.filter((r) => /^[234]/.test(r))).toEqual(before.filter((r) => /^[234]/.test(r)));
+      expect(after.filter((r) => /^[2-5]/.test(r))).toEqual(before.filter((r) => /^[2-5]/.test(r)));
     } finally {
       await old.drop();
     }
