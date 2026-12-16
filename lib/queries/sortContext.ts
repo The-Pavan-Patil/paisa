@@ -1,6 +1,10 @@
+import { stagingSalaryOutcome } from "@/lib/domain/stagingMeta";
 import { addMonths, toPgMonthDate } from "@/lib/month";
 import type { SortContext } from "@/lib/sorting/sortRows";
 import type { DbClient } from "@/types/supabase";
+
+/** A saved salary row that is its month's salary. The others became extra credit. */
+const IS_SALARY = ["set", "confirmed", "kept", "updated"];
 
 /**
  * Everything sorting needs to know about the owner, for statement rows in these months ("YYYY-MM"). Throws
@@ -11,11 +15,11 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
   const first = ordered[0];
   const last = ordered[ordered.length - 1];
 
-  const [profile, salaries, holdings, choices, categories, saved] = await Promise.all([
+  const [profile, salaries, holdings, choices, categories, saved, savedSalaries] = await Promise.all([
     supabase.from("profiles").select("employer_name, default_salary_paise").eq("id", userId).maybeSingle(),
     supabase
       .from("monthly_salary")
-      .select("month, amount_paise")
+      .select("id, month, amount_paise")
       .eq("user_id", userId)
       .in("month", ordered.map(toPgMonthDate)),
     supabase
@@ -39,16 +43,41 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
           .gte("txn_date", toPgMonthDate(addMonths(first, -1)))
           .lt("txn_date", toPgMonthDate(addMonths(last, 2)))
       : { data: [], error: null },
+    // A salary saved before rows were filed by their date can be under the month before or after its own.
+    first && last
+      ? supabase
+          .from("imported_transactions")
+          .select("txn_date, amount_paise, staging_meta, linked_row_id")
+          .eq("user_id", userId)
+          .eq("review_status", "imported")
+          .eq("resolution_type", "salary_credit")
+          .gte("txn_date", toPgMonthDate(addMonths(first, -1)))
+          .lt("txn_date", toPgMonthDate(addMonths(last, 2)))
+      : { data: [], error: null },
   ]);
   const error =
-    profile.error ?? salaries.error ?? holdings.error ?? choices.error ?? categories.error ?? saved.error;
+    profile.error ??
+    salaries.error ??
+    holdings.error ??
+    choices.error ??
+    categories.error ??
+    saved.error ??
+    savedSalaries.error;
   if (error) throw new Error(error.message);
 
   const categoryNames = new Map((categories.data ?? []).map((c) => [c.id, c.name]));
+  const salaryMonths = new Map((salaries.data ?? []).map((s) => [s.id, s.month.slice(0, 7)]));
   return {
     employerName: profile.data?.employer_name ?? null,
     defaultSalaryPaise: profile.data?.default_salary_paise ?? null,
     salaryPaiseByMonth: Object.fromEntries((salaries.data ?? []).map((s) => [s.month.slice(0, 7), s.amount_paise])),
+    savedSalaries: (savedSalaries.data ?? []).flatMap((r) => {
+      const outcome = stagingSalaryOutcome(r.staging_meta);
+      // Saved before outcomes were stored: it is the salary of the month it is linked to, if any.
+      const month = outcome === null ? salaryMonths.get(r.linked_row_id ?? "") : r.txn_date.slice(0, 7);
+      if (!month || (outcome !== null && !IS_SALARY.includes(outcome))) return [];
+      return [{ month, amountPaise: r.amount_paise, setIt: outcome === null || outcome === "set" }];
+    }),
     sips: (holdings.data ?? []).flatMap((h) =>
       h.sip_amount_paise === null || h.sip_day === null
         ? []

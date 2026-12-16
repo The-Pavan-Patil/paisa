@@ -165,10 +165,10 @@ describe("refusals", () => {
   });
 });
 
-describe("sip_fits", () => {
+describe("sip_due", () => {
   it.each(SIP_DATE_CASES)("day $day, debit on $date: $fits", async ({ day, date, fits }) => {
     const user = await db.createUser();
-    expect(await db.select(user, `select public.sip_fits(${day}, '${date}') as fits`)).toEqual([{ fits }]);
+    expect(await db.select(user, `select public.sip_due(${day}, '${date}') is not null as fits`)).toEqual([{ fits }]);
   });
 });
 
@@ -193,6 +193,42 @@ describe("the payee of a SIP", () => {
     expect((await keyAfter(sip("05/12/26", 6000), K1, K2)).key).toBe(K1);
     expect((await keyAfter(sip("20/12/26", 5000), K1, K2)).key).toBe(K1);
     expect((await keyAfter(sip("05/12/26", 5000), K1, null)).key).toBe(K1);
+  });
+
+  describe("with a top-up of the same amount through a broker", () => {
+    /** Saves debits of ₹5,000 into the fund, one upload for each list, and returns the key it then has. */
+    const keyAfterUploads = async (known: string | null, uploads: { day: string; key: string }[][]) => {
+      const user = await db.createUser();
+      const holding = await addFund(db, user, { ...SIP, sip_payee_key: known });
+      for (const debits of uploads) {
+        const { batch_id } = await stage(db, user, debits.map(({ day, key }) => ({ ...sip(`${day}/12/26`, 5000), ref: `${key}${day}` })));
+        for (const { day, key } of debits) {
+          await db.exec(
+            user,
+            `update public.imported_transactions set holding_id = '${holding}', payee_key = '${key}'
+             where batch_id = '${batch_id}' and txn_date = '2026-12-${day}'`,
+          );
+        }
+        expect(await save(db, user, batch_id)).toMatchObject({ status: "saved", saved: debits.length });
+      }
+      return sipKey(user, holding);
+    };
+    const bank = (day: string) => ({ day, key: K1 });
+    const broker = (day: string) => ({ day, key: K2 });
+
+    it("is learned from the debit closest to the SIP date", async () => {
+      expect(await keyAfterUploads(null, [[bank("05"), broker("08")]])).toBe(K1);
+      expect(await keyAfterUploads(null, [[broker("04"), bank("05")]])).toBe(K1);
+    });
+
+    it("stays the one already known, whichever debit comes first", async () => {
+      expect(await keyAfterUploads(K1, [[broker("05"), bank("07")]])).toBe(K1);
+      expect(await keyAfterUploads(K1, [[bank("07"), broker("08")]])).toBe(K1);
+    });
+
+    it("stays when the top-up comes in a later upload", async () => {
+      expect(await keyAfterUploads(null, [[bank("05")], [broker("08")]])).toBe(K1);
+    });
   });
 
   it("stays after an undo, and the row keeps its holding", async () => {

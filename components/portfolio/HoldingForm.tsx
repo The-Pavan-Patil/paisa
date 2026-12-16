@@ -285,6 +285,7 @@ export function HoldingForm({
         <fieldset className="space-y-2">
           <legend className="text-xs text-zinc-600">
             What you already own. Leave blank to start from your statements.
+            Leave out anything Portfolio lists under “Not linked to a holding”, or it is counted twice.
           </legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {draft.type === "fund" ? field("units", "Units") : null}

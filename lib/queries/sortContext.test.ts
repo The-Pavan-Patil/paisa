@@ -11,11 +11,12 @@ beforeEach(() => {
   const mine = { user_id: "u1" };
   const fund = { ...mine, type: "fund", name: "Example Flexi", sip_amount_paise: 500_000, sip_day: 5, sip_payee_key: "K1" };
   const row = { ...mine, review_status: "imported", holding_id: "h1" };
+  const paid = { ...mine, review_status: "imported", resolution_type: "salary_credit", holding_id: null, amount_paise: 8_200_000 };
   const choice = { ...mine, direction: "debit", payee_key: "SHOP", resolution_type: "expense", category_id: "c1", holding_id: null };
   Object.assign(fake.tables, {
     profiles: [{ id: "u1", employer_name: "Example Employer", default_salary_paise: 8_000_000 }, { id: "u2" }],
     monthly_salary: [
-      { ...mine, month: "2026-12-01", amount_paise: 8_200_000 },
+      { ...mine, id: "s12", month: "2026-12-01", amount_paise: 8_200_000 },
       { ...mine, month: "2026-09-01", amount_paise: 7_000_000 },
       { user_id: "u2", month: "2026-12-01", amount_paise: 1 },
     ],
@@ -32,6 +33,14 @@ beforeEach(() => {
       { ...row, txn_date: "2026-12-05", review_status: "pending" },
       { ...row, txn_date: "2026-12-05", holding_id: null },
       { ...row, txn_date: "2026-12-05", user_id: "u2" },
+      { ...paid, txn_date: "2026-12-01", staging_meta: { salary_outcome: "confirmed" } },
+      { ...paid, txn_date: "2026-12-02", staging_meta: { salary_outcome: "set" } },
+      { ...paid, txn_date: "2026-12-03", staging_meta: { salary_outcome: "extra_credit" } },
+      { ...paid, txn_date: "2026-12-04", staging_meta: { salary_outcome: "set" }, review_status: "pending" },
+      { ...paid, txn_date: "2026-12-04", staging_meta: { salary_outcome: "set" }, user_id: "u2" },
+      // Saved before outcomes were stored, under another month than its date.
+      { ...paid, txn_date: "2026-11-30", staging_meta: null, linked_table: "monthly_salary", linked_row_id: "s12" },
+      { ...paid, txn_date: "2026-11-30", staging_meta: null, linked_table: "additional_credit_entries", linked_row_id: "x" },
     ],
     categories: [{ ...mine, id: "c1", name: "Food" }],
     payee_choices: [
@@ -48,6 +57,11 @@ describe("loadSortContext", () => {
       employerName: "Example Employer",
       defaultSalaryPaise: 8_000_000,
       salaryPaiseByMonth: { "2026-12": 8_200_000 },
+      savedSalaries: [
+        { month: "2026-12", amountPaise: 8_200_000, setIt: false },
+        { month: "2026-12", amountPaise: 8_200_000, setIt: true },
+        { month: "2026-12", amountPaise: 8_200_000, setIt: true },
+      ],
       sips: [{ holdingId: "h1", name: "Example Flexi", amountPaise: 500_000, day: 5, payeeKey: "K1" }],
       // One month either side of the upload: a payment on 30 November can be for 1 December.
       savedSips: [

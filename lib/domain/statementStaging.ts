@@ -17,18 +17,22 @@ export type StagingRow = {
   staging_meta: { own_account: boolean };
 };
 
-const words = (name: string) => normalizeText(withoutTitle(name)).split(" ").filter(Boolean);
+/** The words of a name in one order, so "A B EXAMPLE" and "EXAMPLE A B" are the same person. */
+const wordsOf = (name: string) => normalizeText(withoutTitle(name)).split(" ").filter(Boolean).sort().join(" ");
 
-/** The other party has every word of one of the owner's names. One word alone would match strangers. */
-function isOwnAccount(narration: string, ownNames: string[][]): boolean {
+/**
+ * The other party has exactly one of the owner's names. With more words it can be a relative or a firm, and
+ * one word alone would match strangers.
+ */
+function isOwnAccount(narration: string, ownNames: string[]): boolean {
   if (/\bSELF\s+TO\s+SELF\b/i.test(narration)) return true;
-  const payee = new Set(words(readPayee(narration).name ?? ""));
-  return ownNames.some((name) => name.length > 1 && name.every((word) => payee.has(word)));
+  const payee = wordsOf(readPayee(narration).name ?? "");
+  return payee.includes(" ") && ownNames.includes(payee);
 }
 
 export function buildStagingRows(p: ParsedStatement, ownNames: string[]): StagingRow[] {
   const keys = assignRowKeys(p.transactions.map(toKeyableRow));
-  const names = ownNames.map(words);
+  const names = ownNames.map(wordsOf);
   return p.transactions.map((t, i) => ({
     txn_date: t.date,
     amount_paise: rupeesToPaise(t.amount),

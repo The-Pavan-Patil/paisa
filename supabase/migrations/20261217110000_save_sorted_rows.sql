@@ -6,30 +6,28 @@
 
 begin;
 
--- True when a debit on this date belongs to a SIP on this day: from 1 day before it to 5 days after.
--- A day the month does not have means its last day. The same rule as `matchSips` in lib/sorting/sip.ts.
-create function public.sip_fits(p_day int, p_date date)
-returns boolean
+-- The SIP date that a debit on this date belongs to, or null: from 1 day before it to 5 days after. A day the
+-- month does not have means its last day. The same rule as `matchSips` in lib/sorting/sip.ts.
+create function public.sip_due(p_day int, p_date date)
+returns date
 language sql
 immutable
 security invoker
 set search_path = public
 as $$
-  select exists (
-    select 1
-    from generate_series(-1, 1) as o (months)
-    cross join lateral (
-      select (date_trunc('month', p_date::timestamp) + make_interval(months => o.months))::date as first_day
-    ) m
-    cross join lateral (
-      select least(m.first_day + p_day - 1, (m.first_day + interval '1 month')::date - 1) as due
-    ) d
-    where p_date between d.due - 1 and d.due + 5
-  )
+  select d.due
+  from generate_series(-1, 1) as o (months)
+  cross join lateral (
+    select (date_trunc('month', p_date::timestamp) + make_interval(months => o.months))::date as first_day
+  ) m
+  cross join lateral (
+    select least(m.first_day + p_day - 1, (m.first_day + interval '1 month')::date - 1) as due
+  ) d
+  where p_date between d.due - 1 and d.due + 5
 $$;
 
-revoke all on function public.sip_fits(int, date) from public, anon;
-grant execute on function public.sip_fits(int, date) to authenticated;
+revoke all on function public.sip_due(int, date) from public, anon;
+grant execute on function public.sip_due(int, date) to authenticated;
 
 create or replace function public.commit_statement_import_batch(
   p_batch_id       uuid,
@@ -67,6 +65,7 @@ declare
   v_previous       bigint;
   v_moved          bigint;
   v_meta           jsonb;
+  v_invested       uuid[] := '{}';
 begin
   -- region checks: nothing is written until all of them pass
 
@@ -242,14 +241,8 @@ begin
         v_row.holding_id, 'import', v_row.id
       )
       returning id into v_entry_id;
-      v_table := 'investment_entries';
-
-      -- Only a debit that is this SIP's: its amount, on its date.
-      update public.holdings
-      set sip_payee_key = v_row.payee_key, updated_at = now()
-      where id = v_row.holding_id and user_id = v_uid
-        and sip_amount_paise = v_row.amount_paise and public.sip_fits(sip_day, v_row.txn_date)
-        and v_row.payee_key is not null and sip_payee_key is distinct from v_row.payee_key;
+      v_table    := 'investment_entries';
+      v_invested := v_invested || v_row.id;
 
     elsif v_type = 'expense' and v_row.direction = 'debit' and v_row.category_id is not null then
       insert into public.expense_entries (
@@ -379,6 +372,25 @@ begin
           holding_id = excluded.holding_id, updated_at = now();
     end if;
   end loop;
+
+  -- Each SIP learns its payee from the latest of its dates saved now. A date has one SIP debit, as in
+  -- `matchSips`, and a top-up of the same amount a few days later is not it. So of all the saved debits on
+  -- that date: the payee already known, then the closest to the date, then the earlier one.
+  update public.holdings h
+  set sip_payee_key = learned.payee_key, updated_at = now()
+  from (
+    select distinct on (s.id) s.id, t.payee_key
+    from public.imported_transactions n
+    join public.holdings s on s.user_id = v_uid and s.id = n.holding_id and s.sip_amount_paise = n.amount_paise
+    cross join lateral (select public.sip_due(s.sip_day, n.txn_date) as due) d
+    join public.imported_transactions t
+      on t.user_id = v_uid and t.holding_id = s.id and t.review_status = 'imported'
+      and t.amount_paise = s.sip_amount_paise and public.sip_due(s.sip_day, t.txn_date) = d.due
+    where n.user_id = v_uid and n.id = any (v_invested) and t.payee_key is not null
+    order by s.id, d.due desc, (t.payee_key is not distinct from s.sip_payee_key) desc,
+             abs(t.txn_date - d.due), t.txn_date, t.id
+  ) learned
+  where h.id = learned.id and h.user_id = v_uid and h.sip_payee_key is distinct from learned.payee_key;
 
   select count(*) into v_waiting
   from public.imported_transactions

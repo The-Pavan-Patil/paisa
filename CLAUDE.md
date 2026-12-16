@@ -77,7 +77,10 @@ remaining_balance = salary + additional_credits + carry_forward_in
 - An upload stores facts only. `sortRows` (`lib/sorting/sortRows.ts`) decides what each row is when the
   upload is opened. What it decides is not stored until the owner saves, and `staging_meta.chosen` marks
   what the owner chose themselves.
-- A payee's key comes from `lib/sorting/payee.ts`. The sender's note is never used to sort.
+- A payee's key comes from `lib/sorting/payee.ts`. The sender's note in a UPI, IMPS or NEFT row never names
+  the payee or a well-known name. Only the salary rule reads the whole text.
+- `sortRows` and the commit RPC must agree on the month's salary, and `matchSips` and `sip_due` on SIP dates.
+  `tests/db/sort-and-save.dbtest.ts` runs both, upload after upload.
 - Investments come from statement rows, not from a form. Delete a holding or a remembered payee only with
   `delete_holding` and `delete_payee_choice`.
 

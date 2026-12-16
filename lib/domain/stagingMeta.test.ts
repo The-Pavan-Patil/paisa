@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeChoice, stagingChoice, stagingOwnAccount } from "./stagingMeta";
+import { mergeChoice, stagingChoice, stagingOwnAccount, stagingSalaryOutcome } from "./stagingMeta";
 
 describe("mergeChoice", () => {
   it("adds the choice, and keeps what the upload stored", () => {
@@ -30,6 +30,12 @@ describe("what the upload and the owner stored", () => {
     expect(stagingChoice({ chosen: true, remember: true })).toEqual({ chosen: true, remember: true });
     expect(stagingChoice({ chosen: "true", remember: 1 })).toEqual({ chosen: false, remember: false });
     expect(stagingChoice(null)).toEqual({ chosen: false, remember: false });
+  });
+
+  it("has the salary's outcome, or null for a row saved before that was stored", () => {
+    expect(stagingSalaryOutcome({ salary_outcome: "extra_credit" })).toBe("extra_credit");
+    expect(stagingSalaryOutcome({ salary_outcome: 1 })).toBeNull();
+    expect(stagingSalaryOutcome(null)).toBeNull();
   });
 
   it("is null for a row uploaded before own accounts were stored", () => {

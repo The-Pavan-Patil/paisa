@@ -1,4 +1,4 @@
-/** Which debit dates belong to a SIP day. `matchSips` and the SQL function `sip_fits` are both tested against it. */
+/** Which debit dates belong to a SIP day. `matchSips` and the SQL function `sip_due` are both tested against it. */
 export const SIP_DATE_CASES: { day: number; date: string; fits: boolean }[] = [
   { day: 5, date: "2026-12-03", fits: false },
   { day: 5, date: "2026-12-04", fits: true },

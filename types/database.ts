@@ -657,9 +657,9 @@ export interface Database {
         Args: { p_month: string };
         Returns: string[];
       };
-      sip_fits: {
+      sip_due: {
         Args: { p_day: number; p_date: string };
-        Returns: boolean;
+        Returns: string | null;
       };
       stage_statement_import: {
         Args: { p_batch: Json; p_rows: Json };

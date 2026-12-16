@@ -36,6 +36,7 @@ export function stageSql(txns: FixtureTxn[]): string {
 const CONTEXT: SortContext = {
   employerName: "EXAMPLE EMPLOYER",
   salaryPaiseByMonth: {},
+  savedSalaries: [],
   defaultSalaryPaise: null,
   sips: [],
   savedSips: [],

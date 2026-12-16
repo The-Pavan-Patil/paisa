@@ -5,6 +5,7 @@ import { sortRows, type SortableRow, type SortContext, type Sorted } from "./sor
 const NONE: SortContext = {
   employerName: null,
   salaryPaiseByMonth: {},
+  savedSalaries: [],
   defaultSalaryPaise: null,
   sips: [],
   savedSips: [],
@@ -108,6 +109,36 @@ describe("sortRows", () => {
         extra,
         { ...salary, sure: true, reason: "Sets your salary for December 2026" },
       ]);
+    });
+
+    describe("when an earlier upload already has the month's salary", () => {
+      const extra = { ...salary, sure: true, reason: "Extra credit. Another payment is your December 2026 salary." };
+      const saved = (rupees: number, setIt = false, month = "2026-12") => ({ month, amountPaise: rupees * 100, setIt });
+
+      it("calls the same amount, or a smaller one, extra credit", () => {
+        expect(sort([pay(82000)], { ...SET, savedSalaries: [saved(82000)] })).toEqual([extra]);
+        expect(sort([pay(82000)], { ...SET, savedSalaries: [saved(82000, true)] })).toEqual([extra]);
+        expect(sort([pay(3000)], { ...SET, savedSalaries: [saved(82000, true)] })).toEqual([extra]);
+      });
+
+      it("asks about a larger one, and calls the rest extra credit", () => {
+        const ctx = { ...SET, salaryPaiseByMonth: { "2026-12": 300_000 }, savedSalaries: [saved(3000, true)] };
+        expect(sort([pay(3000), pay(82000)], ctx)).toEqual([
+          extra,
+          { ...salary, reason: "Your salary is ₹3,000. This is ₹82,000." },
+        ]);
+      });
+
+      it("still confirms the owner's own figure over a smaller or larger saved row", () => {
+        const confirmed = { ...salary, sure: true, reason: "Matches your salary", flag: "confirms_salary" };
+        expect(sort([pay(82000)], { ...SET, savedSalaries: [saved(3000)] })).toEqual([confirmed]);
+        expect(sort([pay(82000)], { ...SET, savedSalaries: [saved(90000)] })).toEqual([confirmed]);
+      });
+
+      it("looks at that month only, and at its largest saved row", () => {
+        expect(sort([pay(82000)], { ...SET, savedSalaries: [saved(82000, false, "2026-11")] })[0]!.flag).toBe("confirms_salary");
+        expect(sort([pay(3500)], { ...SET, savedSalaries: [saved(3000), saved(82000)] })).toEqual([extra]);
+      });
     });
 
     it("treats each month on its own", () => {

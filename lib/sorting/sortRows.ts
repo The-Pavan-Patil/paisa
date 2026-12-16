@@ -21,6 +21,8 @@ export type SortContext = {
   employerName: string | null;
   /** Salaries already set, by month ("YYYY-MM"). The default counts only for a month that has none. */
   salaryPaiseByMonth: Record<string, number>;
+  /** Saved statement rows that are their month's salary. `setIt`: the month's amount came from this row. */
+  savedSalaries: { month: string; amountPaise: number; setIt: boolean }[];
   defaultSalaryPaise: number | null;
   sips: Sip[];
   savedSips: { holdingId: string; date: string }[];
@@ -92,24 +94,30 @@ function findReversals(rows: SortableRow[]): Map<string, string> {
   return reversedOn;
 }
 
-/** One row per month is the salary: the one equal to the set amount, then the largest. Save decides the same way. */
+/**
+ * One row per month is the salary, also across uploads: the one equal to the owner's own amount, then the
+ * largest. `commit_statement_import_batch` decides the same way.
+ */
 function sortSalaries(rows: SortableRow[], ctx: SortContext): Map<string, Sorted> {
   const result = new Map<string, Sorted>();
   const months = new Set(rows.map(monthOf));
   for (const month of months) {
     const set = ctx.salaryPaiseByMonth[month];
     const label = formatMonthLabel(month);
+    const saved = ctx.savedSalaries.filter((s) => s.month === month).sort((a, b) => b.amountPaise - a.amountPaise)[0];
+    // An amount that only came from a saved row is not the owner's own, so a larger row can still replace it.
+    const own = saved?.setIt && saved.amountPaise === set ? undefined : set;
+    const compare = (a: number, b: number) => Number(a === own) - Number(b === own) || a - b;
     const [first, ...others] = rows
       .filter((r) => monthOf(r) === month)
       .sort(
         (a, b) =>
-          Number(b.amountPaise === set) - Number(a.amountPaise === set) ||
-          b.amountPaise - a.amountPaise ||
-          a.date.localeCompare(b.date) ||
-          a.id.localeCompare(b.id),
+          compare(b.amountPaise, a.amountPaise) || a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
       );
     const salary: Sorted = { ...PENDING, type: "salary_credit", sure: true };
-    if (set === undefined) {
+    if (saved && compare(saved.amountPaise, first!.amountPaise) >= 0) {
+      others.push(first!);
+    } else if (set === undefined) {
       result.set(first!.id, { ...salary, reason: `Sets your salary for ${label}` });
     } else if (set === first!.amountPaise) {
       result.set(first!.id, { ...salary, reason: "Matches your salary", flag: "confirms_salary" });

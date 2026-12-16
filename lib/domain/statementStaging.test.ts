@@ -42,9 +42,18 @@ describe("buildStagingRows", () => {
       expect(ownAccount(upi("A B EXAMPLE"), ["SOMEONE ELSE", "A B EXAMPLE"])).toBe(true);
     });
 
+    it("needs nothing but that name, because families and firms carry it too", () => {
+      for (const other of ["SITA A B EXAMPLE", "A B EXAMPLE AND SONS TRADERS", "KIRAN A B EXAMPLE"]) {
+        expect(ownAccount(upi(other), ["A B EXAMPLE"])).toBe(false);
+      }
+      expect(ownAccount(upi("A B EXAMPLE"), ["A EXAMPLE"])).toBe(false);
+      expect(ownAccount(upi("A B EXAMPLE"), ["A EXAMPLE", "A B EXAMPLE"])).toBe(true);
+    });
+
     it("ignores a name of one word, because it would match strangers", () => {
       expect(ownAccount(upi("SOMEONE EXAMPLE"), ["EXAMPLE"])).toBe(false);
       expect(ownAccount(upi("SOMEONE EXAMPLE"), ["MR EXAMPLE", ""])).toBe(false);
+      expect(ownAccount(upi("EXAMPLE"), ["EXAMPLE"])).toBe(false);
     });
 
     it("does not look in the note", () => {

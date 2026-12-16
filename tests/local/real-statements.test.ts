@@ -51,4 +51,28 @@ describe.skipIf(!process.env.PAISA_STATEMENTS)("real statements", () => {
       expect([...keysById.values()].filter((keys) => keys.size !== 1).length).toBe(0);
     });
   });
+
+  // A SIP is only recognised next month if the bank's text gives its debit the same payee key again.
+  it.skipIf(paths.length < 2)("give an ACH debit of one amount the same payee key in every file", () => {
+    const keysByAmount = paths.map((path) => {
+      const keys = new Map<number, Set<string | null>>();
+      for (const t of parseHdfcXls(readFileSync(path)).transactions) {
+        if (t.direction !== "debit" || !/^ACH\s+D/i.test(t.narrationRaw)) continue;
+        keys.set(t.amount, (keys.get(t.amount) ?? new Set()).add(readPayee(t.narrationRaw).key));
+      }
+      return keys;
+    });
+    const amounts = new Set(keysByAmount.flatMap((keys) => [...keys.keys()]));
+    let compared = 0;
+    let changed = 0;
+    for (const amount of amounts) {
+      // Several payees of one amount in one file cannot be paired up by amount.
+      const found = keysByAmount.flatMap((keys) => (keys.has(amount) ? [keys.get(amount)!] : []));
+      if (found.length < 2 || found.some((keys) => keys.size !== 1)) continue;
+      compared += 1;
+      if (new Set(found.flatMap((keys) => [...keys])).size !== 1 || found[0]!.has(null)) changed += 1;
+    }
+    console.log(`ACH debits: ${compared} amounts found in more than one file, ${changed} with another payee key`);
+    expect(changed).toBe(0);
+  });
 });
