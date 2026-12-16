@@ -61,7 +61,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
 
       <div className="sticky top-0 z-10 border border-zinc-200 bg-white p-3 shadow-sm">
         <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
-          <MonthlyBankImportButton defaultMonth={month} />
+          <MonthlyBankImportButton />
         </div>
         <div className="grid gap-2 md:grid-cols-4">
           <div>

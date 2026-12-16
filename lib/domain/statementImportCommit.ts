@@ -1,26 +1,4 @@
-import { createHash } from "crypto";
 import type { DbClient } from "@/types/supabase";
-
-/** Dedup key: same file uploaded twice must match prior rows. */
-export function buildImportDedupKey(txnDate: string, amountPaise: number, direction: string, narrationRaw: string): string {
-  const prefix = narrationRaw.slice(0, 60);
-  return `${txnDate}|${amountPaise}|${direction}|${prefix}`;
-}
-
-export function upstreamTxnId(batchId: string, rowIndex: number, narrationRaw: string, txnDate: string, amountPaise: number): string {
-  const h = createHash("sha256");
-  h.update(`${batchId}|${rowIndex}|${txnDate}|${amountPaise}|${narrationRaw.slice(0, 120)}`);
-  return h.digest("hex").slice(0, 40);
-}
-
-/** When processing multiple salary credits in one commit, only the first may use `monthly_salary` if none existed at batch start. */
-export function salaryUsesMonthlySalarySlot(params: {
-  monthlySalaryExistedBeforeCommit: boolean;
-  salarySlotAlreadyFilledThisCommit: boolean;
-}): boolean {
-  if (params.monthlySalaryExistedBeforeCommit) return false;
-  return !params.salarySlotAlreadyFilledThisCommit;
-}
 
 export type CommitOutcome = {
   committed: number;

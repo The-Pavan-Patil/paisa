@@ -2,7 +2,6 @@ import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ImportsBankPanel } from "@/components/import/ImportsBankPanel";
 import { ImportsHistoryClient, type ImportBatchListRow } from "@/components/import/ImportsHistoryClient";
-import { monthKeyFromDate } from "@/lib/month";
 
 export default async function ImportsPage() {
   const user = await getSessionUser();
@@ -29,7 +28,7 @@ export default async function ImportsPage() {
         <p className="text-xs text-zinc-600">Upload HDFC statements, review staging rows, then commit to ledgers.</p>
       </div>
 
-      <ImportsBankPanel defaultMonth={monthKeyFromDate(new Date())} />
+      <ImportsBankPanel />
 
       <Card>
         <CardHeader>
