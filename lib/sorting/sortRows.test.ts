@@ -228,4 +228,50 @@ describe("sortRows", () => {
       PENDING, PENDING,
     ]);
   });
+
+  describe("a row the owner decided", () => {
+    const yours = { ...PENDING, sure: true, reason: "Your choice" };
+    const chosen = (type: "expense" | "investment_debit" | "ignore" | "salary_credit", over: object = {}) => ({
+      chosen: { type, category: null, holdingId: null, ...over },
+    });
+
+    it("keeps that choice, whatever the rules say", () => {
+      const rows = [
+        debit(SWIGGY, 500, chosen("expense", { category: "Travel" })),
+        pay(82000, chosen("ignore")),
+        debit(MANDATE, 5000, { ...chosen("investment_debit", { holdingId: "h2" }), ownAccount: true }),
+      ];
+      expect(sort(rows, { ...SET, sips: [fund()] })).toEqual([
+        { ...yours, type: "expense", category: "Travel" },
+        { ...yours, type: "ignore" },
+        { ...yours, type: "investment_debit", holdingId: "h2" },
+      ]);
+    });
+
+    it("uses up its SIP's date, so another debit is not taken for it", () => {
+      const rows = [debit(MANDATE, 5000, chosen("investment_debit", { holdingId: "h1" })), debit("ACH D- T0002-XYZ", 5000)];
+      expect(sort(rows, { sips: [fund()] })[1]).toEqual(PENDING);
+    });
+
+    it("leaves its SIP's date free when it was not that SIP", () => {
+      const rows = [debit(MANDATE, 5000, chosen("expense", { category: "Food" })), debit(MANDATE, 5000)];
+      expect(sort(rows, { sips: [fund()] })[1]).toMatchObject({ type: "investment_debit", holdingId: "h1" });
+    });
+
+    it("still pairs with its refund when it was left out, but not when it counts as an expense", () => {
+      const pair = (type: "ignore" | "expense") => [
+        debit(SWIGGY, 500, { bankRef: "400006", ...chosen(type, { category: "Food" }) }),
+        credit("REV-400006", 500, { bankRef: "400006" }),
+      ];
+      expect(sort(pair("ignore"))[1]).toMatchObject({ type: "ignore", sure: true });
+      expect(sort(pair("expense"))[1]).toEqual(PENDING);
+    });
+
+    it("counts as the month's salary for the other credits", () => {
+      const rows = [credit("NEFT CR-A COMPANY", 90000, chosen("salary_credit")), credit("SALARY ARREARS", 5000)];
+      const [first, second] = sort(rows);
+      expect(first).toEqual({ ...yours, type: "salary_credit" });
+      expect(second).toMatchObject({ reason: "Extra credit. Another payment is your December 2026 salary." });
+    });
+  });
 });

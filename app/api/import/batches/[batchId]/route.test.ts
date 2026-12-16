@@ -1,89 +1,190 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-type Row = Record<string, unknown>;
+const fake = await vi.hoisted(async () => (await import("@/tests/support/fake-postgrest")).createFakePostgrest());
 
-// A tiny in-memory PostgREST: equality and `in` filters, select and update.
-const stubs = vi.hoisted(() => {
-  const tables: Record<string, Record<string, unknown>[]> = {};
-  const from = (table: string) => {
-    let rows = tables[table] ?? [];
-    let patch: Record<string, unknown> | null = null;
-    const result = () => {
-      if (patch) rows.forEach((r) => Object.assign(r, patch));
-      return rows.map((r) => ({ ...r }));
-    };
-    const q = {
-      select: () => q,
-      order: () => q,
-      update: (p: Record<string, unknown>) => ((patch = p), q),
-      eq: (k: string, v: unknown) => ((rows = rows.filter((r) => r[k] === v)), q),
-      in: (k: string, v: unknown[]) => ((rows = rows.filter((r) => v.includes(r[k]))), q),
-      maybeSingle: async () => ({ data: result()[0] ?? null, error: null }),
-      then: (resolve: (r: unknown) => unknown) => Promise.resolve({ data: result(), error: null }).then(resolve),
-    };
-    return q;
-  };
-  return {
-    tables,
-    supabase: { from, auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u1" } } }) } },
-  };
-});
-
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn().mockResolvedValue(stubs.supabase) }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => fake.client }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { GET, PATCH } from "./route";
 
-const BATCH = "00000000-0000-4000-8000-000000000001";
-const WAITING = "00000000-0000-4000-8000-000000000002";
-const SAVED = "00000000-0000-4000-8000-000000000003";
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const BATCH = uuid(1);
+const [WAITING, SAVED, SKIPPED, FUND, THEIRS] = [uuid(2), uuid(3), uuid(4), uuid(5), uuid(6)];
 const ctx = { params: Promise.resolve({ batchId: BATCH }) };
+const SHOP = "UPI-CORNER SHOP-SHOP@EXAMPLE-EXMP0000001-400001-THINGS";
+const SWIGGY = "UPI-SWIGGY LIMITED-SWIGGY@EXAMPLE-EXMP0000001-400005-PAY";
 
+const tx = (id: string, over: object = {}) => ({
+  id, batch_id: BATCH, user_id: "u1", txn_date: "2026-12-05", amount_paise: 50_000, direction: "debit",
+  narration_raw: SHOP, bank_ref: null, review_status: "pending", resolution_type: "pending", resolved_category_name: null,
+  holding_id: null, payee_key: null, detected_type: null, staging_meta: { own_account: false }, ...over,
+});
+const item = (over: object = {}) => ({
+  id: WAITING, resolved_type: "expense", resolved_category: "Food", holding_id: null, chosen: true, remember: true, ...over,
+});
+
+const get = async () => {
+  const res = await GET(new Request("http://localhost/"), ctx);
+  return { status: res.status, json: await res.json() };
+};
 const patch = async (body: unknown) => {
   const res = await PATCH(new Request("http://localhost/", { method: "PATCH", body: JSON.stringify(body) }), ctx);
   return { status: res.status, json: await res.json() };
 };
-const row = (id: string): Row => stubs.tables.imported_transactions!.find((r) => r.id === id)!;
+const row = (id: string) => fake.tables.imported_transactions!.find((r) => r.id === id)!;
+/** The waiting row as the next GET shows it. */
+const shown = async (id = WAITING) => (await get()).json.transactions.find((t: { id: string }) => t.id === id);
 
 beforeEach(() => {
-  const tx = { batch_id: BATCH, user_id: "u1", staging_meta: {}, resolution_type: "expense", resolved_category_name: "Food" };
-  stubs.tables.import_batches = [{ id: BATCH, user_id: "u1" }];
-  stubs.tables.categories = [];
-  stubs.tables.month_locks = [{ user_id: "u1", month: "2026-10-01" }];
-  stubs.tables.imported_transactions = [
-    { ...tx, id: WAITING, review_status: "pending" },
-    { ...tx, id: SAVED, review_status: "imported" },
-  ];
+  fake.reset();
+  Object.assign(fake.tables, {
+    profiles: [{ id: "u1", employer_name: null, default_salary_paise: null }],
+    import_batches: [{ id: BATCH, user_id: "u1" }],
+    month_locks: [{ user_id: "u1", month: "2026-10-01" }],
+    categories: ["Food", "Travel", "loan emi"].map((name, i) => ({ id: `c${i}`, user_id: "u1", name, is_expense: true })),
+    holdings: [
+      { id: FUND, user_id: "u1", type: "fund", name: "Example Flexi", sip_amount_paise: null },
+      { id: THEIRS, user_id: "u2", type: "fund", name: "Their Fund", sip_amount_paise: null },
+    ],
+    imported_transactions: [
+      tx(WAITING),
+      tx(SAVED, { review_status: "imported", resolution_type: "expense", resolved_category_name: "Food" }),
+      tx(SKIPPED, { review_status: "skipped" }),
+    ],
+  });
 });
 
 describe("GET /api/import/batches/[batchId]", () => {
-  it("says which months are closed", async () => {
-    const res = await GET(new Request("http://localhost/"), ctx);
-    expect(res.status).toBe(200);
-    expect((await res.json()).closedMonths).toEqual(["2026-10"]);
+  it("sorts the waiting rows, and says what each row is", async () => {
+    Object.assign(row(WAITING), { narration_raw: SWIGGY });
+    const { status, json } = await get();
+    expect(status).toBe(200);
+    expect(json.transactions).toMatchObject([
+      {
+        id: WAITING,
+        group: "ready",
+        payeeKey: "SWIGGY LIMITED",
+        sorted: { type: "expense", category: "Food", sure: true, reason: "Known name: Swiggy" },
+      },
+      { id: SAVED, group: "ready", sorted: null },
+      { id: SKIPPED, group: "left_out", sorted: null },
+    ]);
   });
+
+  it("returns the owner's own categories and holdings, and the closed months", async () => {
+    const { json } = await get();
+    expect(json.closedMonths).toEqual(["2026-10"]);
+    expect(json.categories).toHaveLength(3);
+    expect(json.holdings).toEqual([fake.tables.holdings![0]]);
+  });
+
+  it("sorts a row of an older upload again, whatever the old parser called it", async () => {
+    Object.assign(row(WAITING), {
+      narration_raw: "ACH D- HDFC LTD-T0001",
+      detected_type: "investment_debit",
+      resolution_type: "investment_debit",
+      staging_meta: { requires_fund_name: true },
+    });
+    expect(await shown()).toMatchObject({
+      group: "ready",
+      // In the owner's own spelling, which is the one the list of categories has.
+      sorted: { type: "expense", category: "loan emi" },
+    });
+  });
+
+  it("knows an older upload's own transfers", async () => {
+    Object.assign(row(WAITING), { detected_type: "own_transfer", staging_meta: {} });
+    expect(await shown()).toMatchObject({ group: "left_out", sorted: { type: "own_transfer" } });
+    Object.assign(row(WAITING), { staging_meta: { own_account: false } });
+    expect(await shown()).toMatchObject({ group: "needs_you", sorted: { type: "pending" } });
+  });
+
+  it("asks for a category the owner no longer has", async () => {
+    Object.assign(row(WAITING), { narration_raw: SWIGGY });
+    fake.tables.categories = [];
+    expect(await shown()).toMatchObject({ group: "needs_you", sorted: { type: "expense", category: null } });
+  });
+
+  it.each(["import_batches", "imported_transactions", "monthly_salary", "holdings", "categories", "month_locks"])(
+    "answers 500 when %s cannot be read",
+    async (table) => {
+      fake.failing.add(table);
+      expect(await get()).toMatchObject({ status: 500, json: { error: { code: "lookup_failed" } } });
+    },
+  );
 });
 
 describe("PATCH /api/import/batches/[batchId]", () => {
-  it("changes a waiting row", async () => {
-    const { status } = await patch([{ id: WAITING, resolved_type: "expense", resolved_category: "Travel" }]);
-    expect(status).toBe(200);
-    expect(row(WAITING)).toMatchObject({ resolved_category_name: "Travel", review_status: "pending" });
+  it("stores what the owner chose, and who was paid", async () => {
+    expect((await patch([item({ resolved_category: "travel" })])).status).toBe(200);
+    expect(row(WAITING)).toMatchObject({
+      resolution_type: "expense",
+      resolved_category_name: "Travel",
+      holding_id: null,
+      payee_key: "CORNER SHOP",
+      staging_meta: { own_account: false, chosen: true, remember: true },
+      review_status: "pending",
+    });
+  });
+
+  it("keeps a chosen row as it is, although a rule says otherwise", async () => {
+    Object.assign(row(WAITING), { narration_raw: SWIGGY });
+    await patch([item({ resolved_category: "Travel" })]);
+    expect(await shown()).toMatchObject({
+      group: "ready",
+      sorted: { type: "expense", category: "Travel", sure: true, reason: "Your choice" },
+    });
+  });
+
+  it("sorts a row again when the owner did not choose it, and does not remember it", async () => {
+    Object.assign(row(WAITING), { narration_raw: SWIGGY });
+    await patch([item({ resolved_category: "Travel", chosen: false, remember: true })]);
+    expect(row(WAITING).staging_meta).toMatchObject({ chosen: false, remember: false });
+    expect(await shown()).toMatchObject({ sorted: { category: "Food", reason: "Known name: Swiggy" } });
+  });
+
+  it("never remembers a salary", async () => {
+    Object.assign(row(WAITING), { direction: "credit" });
+    await patch([item({ resolved_type: "salary_credit" })]);
+    expect(row(WAITING).staging_meta).toMatchObject({ chosen: true, remember: false });
+  });
+
+  it.each<[object, object]>([
+    [{ resolved_type: "expense", holding_id: FUND }, { resolved_category_name: "Food", holding_id: null }],
+    [{ resolved_type: "investment_debit", holding_id: FUND }, { resolved_category_name: null, holding_id: FUND }],
+    [{ resolved_type: "ignore", holding_id: FUND }, { resolved_category_name: null, holding_id: null }],
+  ])("keeps a category only on an expense and a holding only on an investment (case %#)", async (change, stored) => {
+    Object.assign(row(WAITING), { resolved_category_name: "Travel" });
+    expect((await patch([item(change)])).status).toBe(200);
+    expect(row(WAITING)).toMatchObject(stored);
+  });
+
+  it.each([
+    ["unknown_category", { resolved_category: "Pets" }],
+    ["unknown_holding", { resolved_type: "investment_debit", holding_id: THEIRS }],
+  ])("refuses the whole request with %s, and changes nothing", async (code, change) => {
+    fake.tables.imported_transactions!.push(tx(uuid(9)));
+    const before = structuredClone(fake.tables.imported_transactions);
+    expect(await patch([item({ id: uuid(9) }), item(change)])).toMatchObject({ status: 400, json: { error: { code } } });
+    expect(fake.tables.imported_transactions).toEqual(before);
   });
 
   it("refuses when any row is already saved, and changes none", async () => {
-    const { status, json } = await patch([
-      { id: WAITING, resolved_category: "Travel" },
-      { id: SAVED, resolved_category: "Travel" },
-    ]);
+    const { status, json } = await patch([item({ resolved_category: "Travel" }), item({ id: SAVED, resolved_category: "Travel" })]);
     expect(status).toBe(409);
     expect(json.error).toMatchObject({ code: "row_not_editable", details: { ids: [SAVED] } });
-    expect(row(WAITING).resolved_category_name).toBe("Food");
+    expect(row(WAITING).resolved_category_name).toBeNull();
     expect(row(SAVED).resolved_category_name).toBe("Food");
   });
 
   it("never lets the client mark a row as saved", async () => {
-    await patch([{ id: WAITING, review_status: "imported" }]);
+    await patch([{ ...item(), review_status: "imported" }]);
     expect(row(WAITING).review_status).toBe("pending");
+  });
+
+  it("answers 500 when the categories cannot be read, and changes nothing", async () => {
+    fake.failing.add("categories");
+    expect(await patch([item()])).toMatchObject({ status: 500, json: { error: { code: "lookup_failed" } } });
+    expect(row(WAITING).resolution_type).toBe("pending");
   });
 });

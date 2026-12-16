@@ -13,6 +13,8 @@ export type SortableRow = {
   narration: string;
   bankRef: string | null;
   ownAccount: boolean;
+  /** Set when the owner decided this row. It keeps that, and the other rows are sorted around it. */
+  chosen?: { type: ImportResolutionType; category: string | null; holdingId: string | null };
 };
 
 export type SortContext = {
@@ -145,32 +147,45 @@ function sortSip(match: SipMatch, row: SortableRow, sips: Sip[]): Sorted {
 }
 
 /**
- * What each row is, and whether the owner has to look at it. The first rule that applies wins: own
- * transfers, reversals, salary, SIPs, remembered payees, well-known names. The rest has no guess.
+ * What each row is, and whether the owner has to look at it. The first rule that applies wins: the
+ * owner's choice, own transfers, reversals, salary, SIPs, remembered payees, well-known names. The rest has no guess.
  */
 export function sortRows(rows: SortableRow[], ctx: SortContext): Map<string, Sorted> {
   const result = new Map<string, Sorted>();
   const left = () => rows.filter((r) => !result.has(r.id));
 
-  for (const row of rows) {
+  const chosenAs = (type: Sorted["type"]) => rows.filter((r) => r.chosen && currentType(r.chosen.type) === type);
+  for (const { id, chosen } of rows) {
+    if (!chosen) continue;
+    const { category, holdingId } = chosen;
+    result.set(id, { ...PENDING, type: currentType(chosen.type), category, holdingId, sure: true, reason: "Your choice" });
+  }
+
+  for (const row of left()) {
     if (row.ownAccount) {
       result.set(row.id, { ...PENDING, type: "own_transfer", sure: true, reason: "Between your own accounts" });
     }
   }
 
-  for (const [id, date] of findReversals(left())) {
+  // A charge the owner counts as an expense is not undone by its refund, so that pair is left open.
+  for (const [id, date] of findReversals([...left(), ...chosenAs("ignore")])) {
+    if (result.has(id)) continue;
     result.set(id, { ...PENDING, type: "ignore", sure: true, reason: `Reversed on ${formatDay(date)}` });
   }
 
-  for (const [id, salary] of sortSalaries(left().filter((r) => looksLikeSalary(r, ctx)), ctx)) {
-    result.set(id, salary);
+  const salaries = [...left().filter((r) => looksLikeSalary(r, ctx)), ...chosenAs("salary_credit")];
+  for (const [id, salary] of sortSalaries(salaries, ctx)) {
+    if (!result.has(id)) result.set(id, salary);
   }
 
   const payees = new Map(rows.map((r) => [r.id, readPayee(r.narration)]));
   const debits = left()
     .filter((r) => r.direction === "debit")
     .map((r) => ({ id: r.id, date: r.date, amountPaise: r.amountPaise, payeeKey: payees.get(r.id)!.key }));
-  const matches = matchSips(debits, ctx.sips, ctx.savedSips);
+  const settled = chosenAs("investment_debit").flatMap(({ date, chosen }) =>
+    chosen?.holdingId ? [{ holdingId: chosen.holdingId, date }] : [],
+  );
+  const matches = matchSips(debits, ctx.sips, [...ctx.savedSips, ...settled]);
 
   for (const row of left()) {
     const payee = payees.get(row.id)!;

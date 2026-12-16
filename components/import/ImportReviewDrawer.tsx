@@ -15,7 +15,6 @@ import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { batchPeriodText, rowsText, saveResultText, statementCheckText } from "@/lib/domain/importMessages";
 import { rowAccess } from "@/lib/domain/importReview";
-import { stagingFundName, stagingRequiresFund } from "@/lib/domain/stagingMeta";
 import type { StatementCheck } from "@/lib/domain/statementCheck";
 import type { CommitOutcome, SalaryChoice } from "@/lib/domain/statementImportCommit";
 import { useAsyncAction } from "@/lib/hooks/use-async-action";
@@ -36,7 +35,7 @@ function initialState(t: TxRow): RowState {
     checked: t.review_status === "pending",
     type: t.resolution_type || "pending",
     category: t.resolved_category_name ?? t.detected_type ?? "Other",
-    fundName: stagingFundName(t.staging_meta) ?? "",
+    fundName: "",
   };
 }
 
@@ -107,16 +106,6 @@ function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
       toast.error("Tick at least one row");
       return;
     }
-    const noFund = ticked.find((t) => {
-      const st = stateOf(t);
-      return st.type === "investment_debit" && stagingRequiresFund(t.staging_meta) && !st.fundName.trim();
-    });
-    if (noFund) {
-      setTab("expenses");
-      toast.error("Enter the fund name for each investment.");
-      return;
-    }
-
     try {
       const patchRes = await fetch(`/api/import/batches/${batchId}`, {
         method: "PATCH",

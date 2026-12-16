@@ -1,52 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { mergeFundName, stagingFundName, stagingRequiresFund } from "./stagingMeta";
+import { mergeChoice, stagingChoice, stagingOwnAccount } from "./stagingMeta";
 
-describe("stagingFundName / stagingRequiresFund (audit M7)", () => {
-  it("returns null for non-objects", () => {
-    expect(stagingFundName(null)).toBeNull();
-    expect(stagingFundName([])).toBeNull();
-    expect(stagingFundName("string")).toBeNull();
-    expect(stagingRequiresFund([])).toBe(false);
+describe("mergeChoice", () => {
+  it("adds the choice, and keeps what the upload stored", () => {
+    expect(mergeChoice({ own_account: true }, { chosen: true, remember: true })).toEqual({
+      own_account: true,
+      chosen: true,
+      remember: true,
+    });
   });
 
-  it("trims and ignores empty / whitespace fund names", () => {
-    expect(stagingFundName({ fund_name: "  PPFAS  " })).toBe("PPFAS");
-    expect(stagingFundName({ fund_name: "   " })).toBeNull();
-    expect(stagingFundName({ fund_name: null })).toBeNull();
+  it("remembers only what the owner chose", () => {
+    expect(mergeChoice({}, { chosen: false, remember: true })).toEqual({ chosen: false, remember: false });
+    expect(mergeChoice({ chosen: true, remember: true }, { chosen: false, remember: false })).toEqual({
+      chosen: false,
+      remember: false,
+    });
   });
 
-  it("requires_fund_name is true only when literally true", () => {
-    expect(stagingRequiresFund({ requires_fund_name: true })).toBe(true);
-    expect(stagingRequiresFund({ requires_fund_name: "true" })).toBe(false);
-    expect(stagingRequiresFund({ requires_fund_name: 1 })).toBe(false);
+  it("drops the fund name of older uploads, and starts again from anything that is not an object", () => {
+    const choice = { chosen: true, remember: false };
+    expect(mergeChoice({ requires_fund_name: true, fund_name: "Example" }, choice)).toEqual(choice);
+    for (const broken of [null, "text", [1]]) expect(mergeChoice(broken, choice)).toEqual(choice);
   });
 });
 
-describe("mergeFundName (audit M8)", () => {
-  it("sets fund_name and clears requires_fund_name when a non-empty name is given", () => {
-    const out = mergeFundName({ requires_fund_name: true, fund_name: null }, "Quantum Multi Asset") as Record<
-      string,
-      unknown
-    >;
-    expect(out.fund_name).toBe("Quantum Multi Asset");
-    expect(out.requires_fund_name).toBe(false);
+describe("what the upload and the owner stored", () => {
+  it("is read only when it is literally true", () => {
+    expect(stagingChoice({ chosen: true, remember: true })).toEqual({ chosen: true, remember: true });
+    expect(stagingChoice({ chosen: "true", remember: 1 })).toEqual({ chosen: false, remember: false });
+    expect(stagingChoice(null)).toEqual({ chosen: false, remember: false });
   });
 
-  it("clears fund_name when an empty string is given but leaves requires_fund_name intact", () => {
-    const out = mergeFundName({ requires_fund_name: true, fund_name: "X" }, "") as Record<string, unknown>;
-    expect(out.fund_name).toBeNull();
-    expect(out.requires_fund_name).toBe(true);
-  });
-
-  it("undefined fundName is a no-op on shape", () => {
-    const out = mergeFundName({ requires_fund_name: true, fund_name: "X" }, undefined) as Record<string, unknown>;
-    expect(out.fund_name).toBe("X");
-    expect(out.requires_fund_name).toBe(true);
-  });
-
-  it("starts from an empty object when existing is non-object", () => {
-    const out = mergeFundName(null, "ABC") as Record<string, unknown>;
-    expect(out.fund_name).toBe("ABC");
-    expect(out.requires_fund_name).toBe(false);
+  it("is null for a row uploaded before own accounts were stored", () => {
+    expect(stagingOwnAccount({ own_account: true })).toBe(true);
+    expect(stagingOwnAccount({ own_account: false })).toBe(false);
+    expect(stagingOwnAccount({})).toBeNull();
+    expect(stagingOwnAccount(null)).toBeNull();
   });
 });

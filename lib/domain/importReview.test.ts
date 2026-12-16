@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canDelete, canUndo, rowAccess, rowAccessText } from "./importReview";
+import type { Sorted } from "@/lib/sorting/sortRows";
+import { canDelete, canUndo, reviewGroup, rowAccess, rowAccessText } from "./importReview";
 
 const row = (review_status: string, txn_date = "2026-11-05") => ({ review_status, txn_date });
 
@@ -30,6 +31,50 @@ describe("rowAccessText", () => {
     expect(rowAccessText("left_out", "2026-10-31")).toBe("Left out");
     expect(rowAccessText("repeat", "2026-10-31")).toBe("Already imported");
     expect(rowAccessText("month_closed", "2026-10-31")).toBe("October 2026 is closed");
+  });
+});
+
+describe("reviewGroup", () => {
+  const sorted = (over: Partial<Sorted>): Sorted => ({
+    type: "expense", category: "Food", holdingId: null, sure: true, reason: null, flag: null, ...over,
+  });
+  const group = (over: Partial<Sorted>) => reviewGroup({ review_status: "pending", sorted: sorted(over) });
+
+  it.each<[string, Partial<Sorted>]>([
+    ["a row with no guess", { type: "pending", category: null, sure: false }],
+    ["a guess", { sure: false }],
+    ["an expense without a category", { category: null }],
+    ["an investment without a holding", { type: "investment_debit", category: null }],
+    ["a salary of another amount", { type: "salary_credit", category: null, sure: false }],
+    ["a transfer Paisa is not sure about", { type: "own_transfer", category: null, sure: false }],
+  ])("%s needs the owner", (_name, over) => {
+    expect(group(over)).toBe("needs_you");
+  });
+
+  it.each<[string, Partial<Sorted>]>([
+    ["a transfer between own accounts", { type: "own_transfer", category: null }],
+    ["a reversed payment", { type: "ignore", category: null }],
+    ["a salary that is already set", { type: "salary_credit", category: null, flag: "confirms_salary" }],
+  ])("%s is left out", (_name, over) => {
+    expect(group(over)).toBe("left_out");
+  });
+
+  it.each<[string, Partial<Sorted>]>([
+    ["a sorted expense", {}],
+    ["an investment with a holding", { type: "investment_debit", category: null, holdingId: "h1" }],
+    ["a new salary", { type: "salary_credit", category: null }],
+    ["a credit", { type: "additional_credit", category: null }],
+  ])("%s is ready", (_name, over) => {
+    expect(group(over)).toBe("ready");
+  });
+
+  it.each([
+    ["imported", "ready"],
+    ["skipped", "left_out"],
+    ["ignored", "left_out"],
+    ["duplicate", "left_out"],
+  ])("a row that is already %s is %s", (review_status, expected) => {
+    expect(reviewGroup({ review_status, sorted: null })).toBe(expected);
   });
 });
 

@@ -1,4 +1,5 @@
 import { formatMonthLabel } from "@/lib/month";
+import type { Sorted } from "@/lib/sorting/sortRows";
 
 const UNDO_WINDOW_MS = 7 * 86_400_000;
 
@@ -33,6 +34,18 @@ export function rowAccessText(access: RowAccess, txnDate: string): string | null
     case "month_closed":
       return `${formatMonthLabel(txnDate.slice(0, 7))} is closed`;
   }
+}
+
+export type ReviewGroup = "needs_you" | "ready" | "left_out";
+
+/** Where the review sheet lists a row. `sorted` is null once the row is saved, left out or a repeat. */
+export function reviewGroup(row: { review_status: string; sorted: Sorted | null }): ReviewGroup {
+  if (!row.sorted) return row.review_status === "imported" ? "ready" : "left_out";
+  const { type, category, holdingId, sure, flag } = row.sorted;
+  const unfinished =
+    type === "pending" || (type === "expense" && !category) || (type === "investment_debit" && !holdingId);
+  if (!sure || unfinished) return "needs_you";
+  return type === "own_transfer" || type === "ignore" || flag === "confirms_salary" ? "left_out" : "ready";
 }
 
 /** The database enforces the same 7 days. These only decide which buttons are enabled. */

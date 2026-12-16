@@ -1,47 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Row = Record<string, unknown>;
+const { fake, rpc } = await vi.hoisted(async () => ({
+  fake: (await import("@/tests/support/fake-postgrest")).createFakePostgrest(),
+  rpc: vi.fn(),
+}));
 
-// A tiny in-memory PostgREST: equality and "is not null" filters, select, insert and update.
-const stubs = vi.hoisted(() => {
-  const tables: Record<string, Record<string, unknown>[]> = {};
-  const from = (table: string) => {
-    let rows = (tables[table] ??= []);
-    let patch: Record<string, unknown> | null = null;
-    const result = () => {
-      if (patch) rows.forEach((r) => Object.assign(r, patch));
-      return rows.map((r) => ({ ...r }));
-    };
-    const q = {
-      select: () => q,
-      order: () => q,
-      insert: (r: Record<string, unknown>) => {
-        const row = { id: `new-${tables[table]!.length + 1}`, ...r };
-        tables[table]!.push(row);
-        rows = [row];
-        return q;
-      },
-      update: (p: Record<string, unknown>) => ((patch = p), q),
-      eq: (k: string, v: unknown) => ((rows = rows.filter((r) => r[k] === v)), q),
-      not: (k: string) => ((rows = rows.filter((r) => r[k] !== null && r[k] !== undefined)), q),
-      maybeSingle: async () => ({ data: result()[0] ?? null, error: null }),
-      single: async () => ({ data: result()[0] ?? null, error: null }),
-      then: (resolve: (r: unknown) => unknown) => Promise.resolve({ data: result(), error: null }).then(resolve),
-    };
-    return q;
-  };
-  return {
-    tables,
-    rpc: vi.fn(),
-    supabase: {
-      from,
-      rpc: (...args: unknown[]) => stubs.rpc(...args),
-      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u1" } } }) },
-    },
-  };
-});
-
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn().mockResolvedValue(stubs.supabase) }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ ...fake.client, rpc }) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { DELETE, PATCH } from "./[id]/route";
@@ -65,7 +29,7 @@ const read = async (res: Response) => ({ status: res.status, json: await res.jso
 const post = async (body: unknown) => read(await POST(request("POST", body)));
 const patch = async (body: unknown, id?: string) => read(await PATCH(request("PATCH", body), ctx(id)));
 const remove = async () => read(await DELETE(request("DELETE"), ctx()));
-const holdings = (): Row[] => stubs.tables.holdings!;
+const holdings = () => fake.tables.holdings!;
 
 const fetchStub = vi.fn();
 const lastPriced = (date: string | null) =>
@@ -76,9 +40,9 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date("2026-12-16T12:00:00Z"), toFake: ["Date"] });
   vi.stubGlobal("fetch", fetchStub);
   fetchStub.mockReset();
-  stubs.rpc.mockReset();
-  for (const table of Object.keys(stubs.tables)) delete stubs.tables[table];
-  stubs.tables.holdings = [];
+  rpc.mockReset();
+  fake.reset();
+  fake.tables.holdings = [];
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -146,7 +110,7 @@ describe("POST /api/holdings", () => {
 
 describe("PATCH /api/holdings/[id]", () => {
   beforeEach(() => {
-    stubs.tables.holdings = [{ ...SAVED }];
+    fake.tables.holdings = [{ ...SAVED }];
   });
 
   it("changes a SIP amount while the price service is down, and keeps the payee it learned", async () => {
@@ -177,7 +141,7 @@ describe("PATCH /api/holdings/[id]", () => {
   });
 
   it("answers 404 for a holding that is not there or not the owner's", async () => {
-    stubs.tables.holdings = [{ ...SAVED, user_id: "u2" }];
+    fake.tables.holdings = [{ ...SAVED, user_id: "u2" }];
     expect((await patch(FUND)).status).toBe(404);
     expect((await patch(FUND, "not-an-id")).status).toBe(400);
     expect(holdings()).toEqual([{ ...SAVED, user_id: "u2" }]);
@@ -185,12 +149,12 @@ describe("PATCH /api/holdings/[id]", () => {
 });
 
 describe("DELETE /api/holdings/[id]", () => {
-  const returns = (data: unknown) => stubs.rpc.mockResolvedValue({ data, error: null });
+  const returns = (data: unknown) => rpc.mockResolvedValue({ data, error: null });
 
   it("deletes through the function", async () => {
     returns({ status: "deleted" });
     expect(await remove()).toEqual({ status: 200, json: { status: "deleted" } });
-    expect(stubs.rpc).toHaveBeenCalledWith("delete_holding", { p_id: ID });
+    expect(rpc).toHaveBeenCalledWith("delete_holding", { p_id: ID });
   });
 
   it.each([
@@ -204,16 +168,16 @@ describe("DELETE /api/holdings/[id]", () => {
   it("answers 404 for one that is gone, and 500 when the database fails", async () => {
     returns({ status: "not_found" });
     expect((await remove()).status).toBe(404);
-    stubs.rpc.mockResolvedValue({ data: null, error: { message: "connection lost" } });
+    rpc.mockResolvedValue({ data: null, error: { message: "connection lost" } });
     expect(await remove()).toMatchObject({ status: 500, json: { error: { message: "connection lost" } } });
   });
 });
 
 describe("GET /api/holdings", () => {
   it("lists holdings with the amount invested, from saved statement rows only", async () => {
-    stubs.tables.holdings = [{ ...SAVED }, { ...SAVED, id: "other", user_id: "u2" }];
+    fake.tables.holdings = [{ ...SAVED }, { ...SAVED, id: "other", user_id: "u2" }];
     const tx = { user_id: "u1", holding_id: ID, amount_paise: 500_000, txn_date: "2026-12-05" };
-    stubs.tables.imported_transactions = [
+    fake.tables.imported_transactions = [
       { ...tx, review_status: "imported" },
       { ...tx, review_status: "pending" },
       { ...tx, review_status: "imported", holding_id: null },
