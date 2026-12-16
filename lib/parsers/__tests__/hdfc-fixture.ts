@@ -75,3 +75,25 @@ export function buildHdfcWorkbook(o: {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Sheet1");
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
+
+/**
+ * An invented December in bank order. It holds the cases that make rows hard to tell apart: two equal
+ * payments to one shop on one day, two identical rows with no reference, and a charge with its refund.
+ */
+export const DECEMBER: FixtureTxn[] = [
+  { date: "01/12/26", text: "UPI-HOME OWNER-OWNER@EXAMPLE-RENT", ref: "0000000000400001", withdrawal: 18000 },
+  { date: "02/12/26", text: "UPI-TEA STALL-Q111122223@YBL-PAYMENT", ref: "0000000000400002", withdrawal: 20 },
+  { date: "02/12/26", text: "UPI-TEA STALL-Q111122223@YBL-PAYMENT", ref: "0000000000400003", withdrawal: 20 },
+  { date: "04/12/26", text: "NEFT CR-EXMP0000001-EXAMPLE EMPLOYER-PAYROLL", ref: "EXMPN00000400004", deposit: 85000 },
+  { date: "05/12/26", text: "ACH D- T00001000000000001-PARAG PARIKH", ref: "0000000000400005", withdrawal: 5000 },
+  { date: "07/12/26", text: "ATM CASH EXAMPLE ROAD", withdrawal: 500 },
+  { date: "07/12/26", text: "ATM CASH EXAMPLE ROAD", withdrawal: 500 },
+  { date: "12/12/26", text: "POS 1234 BOOK SHOP", ref: "0000000000400006", withdrawal: 120.5 },
+  { date: "12/12/26", text: "POS 1234 BOOK SHOP FEE", ref: "0000000000400006", withdrawal: 5.25 },
+  { date: "12/12/26", text: "POS 1234 BOOK SHOP", ref: "0000000000400006", withdrawal: -120.5 },
+  { date: "16/12/26", text: "UPI-LUNCH PLACE-LUNCH@EXAMPLE-FOOD", ref: "0000000000400007", withdrawal: 450 },
+  { date: "16/12/26", text: "UPI-DINNER PLACE-DINNER@EXAMPLE-FOOD", ref: "0000000000400008", withdrawal: 310 },
+  { date: "20/12/26", text: "UPI-CAB COMPANY-CAB@EXAMPLE-RIDE", ref: "0000000000400009", withdrawal: 800 },
+  { date: "24/12/26", text: "IMPS-400010-A FRIEND-BANK-DINNER", ref: "0000000000400010", deposit: 1500 },
+  { date: "31/12/26", text: "UPI-CLOTHES SHOP-CLOTHES@EXAMPLE-SHIRT", ref: "0000000000400011", withdrawal: 2200 },
+];
