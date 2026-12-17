@@ -35,13 +35,16 @@ the screen. The backup holds personal data, so keep it outside this repo.
 
 ## The first push
 
-The migrations of May 2026 were run by hand, so the CLI does not know about them and would start again at `init`. Mark
-them once, after checking that they are there (section 1 of `checks/stage1-preflight.sql`):
+Most migrations of May 2026 were run by hand, so the CLI does not know about them and would start again at `init`. A
+comparison of the live structure with these files on 17 December 2026 showed that five had run and that
+`20260519120000_profile_user_name` and `20260528160000_audit_followups` had not. So mark only the five, once:
 
 ```bash
-supabase migration repair --remote --status applied 20260513000000 20260514120000 20260518120000 20260519120000 \
-  20260528120000 20260528130000 20260528160000
+supabase migration repair --remote --status applied 20260513000000 20260514120000 20260518120000 20260528120000 \
+  20260528130000
 ```
+
+The two others are older than the last one marked, so the first push needs `--include-all`.
 
 `checks/stage2a-preflight.sql` belongs between `20261216130000` and `20261217100000`. A push applies everything that is
 waiting, so the first one runs from a copy of this folder that ends at `20261216130000` (`--workdir`).
