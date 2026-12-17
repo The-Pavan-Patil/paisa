@@ -45,6 +45,8 @@ log entry.
   since 30 October 2026 Supabase gives nobody access to one.
 - No `any` in TypeScript without an inline `// reason: ...` comment.
 - No secrets in client components.
+- The live database changes only through `supabase db push --remote`, after a backup and with the owner's agreement. Never
+  run `supabase config push` or `supabase db reset --remote`. See `supabase/README.md`.
 
 ## Architecture
 
