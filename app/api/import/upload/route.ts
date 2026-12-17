@@ -97,6 +97,7 @@ export async function POST(req: Request) {
       opening_balance_paise: parsed.summary ? rupeesToPaise(parsed.summary.opening) : null,
       closing_balance_paise: parsed.summary ? rupeesToPaise(parsed.summary.closing) : null,
       statement_check: check,
+      account_holder: parsed.accountHolder || null,
     },
     p_rows: rows,
   });

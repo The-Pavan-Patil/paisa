@@ -83,6 +83,7 @@ describe("POST /api/import/upload", () => {
       opening_balance_paise: 10_000_000,
       closing_balance_paise: 15_869_475,
       statement_check: { status: "ok" },
+      account_holder: null,
     });
     expect(args.p_rows).toHaveLength(15);
     expect(new Set(args.p_rows.map((r: { resolution_type: string }) => r.resolution_type))).toEqual(new Set(["pending"]));
@@ -97,6 +98,14 @@ describe("POST /api/import/upload", () => {
     await upload(buildHdfcWorkbook({ ...december, holder: "MR. A B EXAMPLE", txns }));
     const rows: { staging_meta: { own_account: boolean } }[] = stubs.rpc.mock.calls[0]![1].p_rows;
     expect(rows.map((r) => r.staging_meta.own_account)).toEqual([true, true, false]);
+  });
+
+  // It is kept so that it can be left out of what AI sorting sends.
+  it("stores the account holder's name, or that the file has none", async () => {
+    stubs.rpc.mockResolvedValue({ data: { batch_id: "b", total: 15, new: 15, repeats: 0, waiting: [] }, error: null });
+    await upload(buildHdfcWorkbook({ ...december, holder: "MR. A B EXAMPLE", txns: DECEMBER }));
+    await upload(buildHdfcWorkbook({ ...december, holder: "", txns: DECEMBER }));
+    expect(stubs.rpc.mock.calls.map(([, args]) => args.p_batch.account_holder)).toEqual(["MR. A B EXAMPLE", null]);
   });
 
   it("refuses an HDFC file with no transactions, and stores nothing", async () => {

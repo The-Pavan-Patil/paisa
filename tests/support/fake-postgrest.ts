@@ -1,11 +1,11 @@
 type Row = Record<string, unknown>;
-type Failure = { message: string } | null;
+type Failure = { message: string; code?: string } | null;
 
 /** Supabase answers a query with at most this many rows. */
 const MAX_ROWS = 1_000;
 
 /**
- * A tiny in-memory Supabase client for route tests: the filters the app uses, select, insert and update.
+ * A tiny in-memory Supabase client for route tests: the filters the app uses, select, insert, upsert and update.
  * It has no row level security, so a test can check that the code filters by user. Name a table in
  * `failing` and every query on it answers with an error. A database function answers with what `results`
  * holds under its name, and `calls` lists the arguments it got.
@@ -20,12 +20,14 @@ export function createFakePostgrest(userId = "u1") {
     let rows = (tables[table] ??= []);
     let patch: Row | null = null;
     let page: [number, number] = [0, MAX_ROWS - 1];
+    let refused: Failure = null;
     const keep = (test: (value: unknown) => boolean) => (column: string) => {
       rows = rows.filter((r) => test(r[column] ?? null));
       return query;
     };
     const run = (): { data: Row[]; error: null } | { data: null; error: Failure } => {
       if (failing.has(table)) return { data: null, error: { message: `${table} is down` } };
+      if (refused) return { data: null, error: refused };
       if (patch) rows.forEach((r) => Object.assign(r, patch));
       return { data: rows.slice(page[0], page[1] + 1).map((r) => ({ ...r })), error: null };
     };
@@ -44,6 +46,19 @@ export function createFakePostgrest(userId = "u1") {
         const row = { id: `new-${tables[table]!.length + 1}`, ...values };
         if (!failing.has(table)) tables[table]!.push(row);
         rows = [row];
+        return query;
+      },
+      /** As in the database, a new row's `category_id` has to be in `categories`. */
+      upsert: (values: Row, opts: { onConflict: string; ignoreDuplicates?: boolean }) => {
+        const existing = tables[table]!.find((r) => opts.onConflict.split(",").every((c) => r[c] === values[c]));
+        if (existing) {
+          if (!opts.ignoreDuplicates && !failing.has(table)) Object.assign(existing, values);
+          rows = opts.ignoreDuplicates ? [] : [existing];
+        } else if (values.category_id && !tables.categories?.some((c) => c.id === values.category_id)) {
+          refused = { message: `${table} refers to a category that is gone`, code: "23503" };
+        } else {
+          query.insert(values);
+        }
         return query;
       },
       update: (values: Row) => {

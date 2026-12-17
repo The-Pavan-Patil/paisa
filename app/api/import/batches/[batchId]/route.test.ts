@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fake = await vi.hoisted(async () => (await import("@/tests/support/fake-postgrest")).createFakePostgrest());
 
@@ -104,6 +104,88 @@ describe("GET /api/import/batches/[batchId]", () => {
     Object.assign(row(WAITING), { narration_raw: SWIGGY });
     fake.tables.categories = [];
     expect(await shown()).toMatchObject({ group: "needs_you", sorted: { type: "expense", category: null } });
+  });
+
+  describe("AI sorting", () => {
+    const profile = () => fake.tables.profiles![0]!;
+    const ai = async () => (await get()).json.ai;
+    const modes = async () => (await get()).json.transactions.map((t: { mode: string | null }) => t.mode);
+    const upi = (payee: string) => SHOP.replace("CORNER SHOP", payee);
+    beforeEach(() => {
+      vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+      Object.assign(profile(), { ai_sorting: true, full_name: null });
+      fake.tables.import_batches![0]!.account_holder = "TEST USER";
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("says whether AI sorting is on and can run, and how many payees are new", async () => {
+      fake.tables.imported_transactions!.push(tx(uuid(8)), tx(uuid(9), { narration_raw: upi("TEA STALL") }));
+      expect(await ai()).toEqual({ on: true, ready: true, newPayees: 2 });
+      vi.stubEnv("OPENROUTER_API_KEY", "");
+      expect(await ai()).toEqual({ on: true, ready: false, newPayees: 2 });
+    });
+
+    it("counts no payee when there is nothing to ask about", async () => {
+      Object.assign(row(WAITING), { narration_raw: SWIGGY });
+      expect(await ai()).toEqual({ on: true, ready: true, newPayees: 0 });
+      Object.assign(row(WAITING), { narration_raw: SHOP });
+      fake.tables.payee_answers = [{ user_id: "u1", payee_key: "CORNER SHOP", kind: "cannot_tell", category_id: null }];
+      expect(await ai()).toMatchObject({ newPayees: 0 });
+    });
+
+    // So that the sheet can offer to turn it on.
+    it("counts new payees while AI sorting is off, without those asked about before", async () => {
+      profile().ai_sorting = false;
+      fake.tables.imported_transactions!.push(tx(uuid(8), { narration_raw: upi("TEA STALL") }));
+      expect(await ai()).toEqual({ on: false, ready: true, newPayees: 2 });
+      fake.tables.payee_answers = [
+        { user_id: "u1", payee_key: "CORNER SHOP", kind: "cannot_tell", category_id: null },
+        { user_id: "u2", payee_key: "TEA STALL", kind: "cannot_tell", category_id: null },
+      ];
+      expect(await ai()).toEqual({ on: false, ready: true, newPayees: 1 });
+    });
+
+    it("counts new payees when the owner's name is not known", async () => {
+      fake.tables.import_batches![0]!.account_holder = null;
+      expect(await ai()).toMatchObject({ newPayees: 1 });
+    });
+
+    it("says how each payee is treated, on waiting and saved rows alike", async () => {
+      fake.tables.payee_answers = [{ user_id: "u1", payee_key: "CORNER SHOP", kind: "category", category_id: "c0" }];
+      fake.tables.imported_transactions = [SHOP, SWIGGY, upi("A FRIEND"), upi("PICKED ONE")].flatMap((narration_raw, i) => [
+        tx(uuid(20 + i), { narration_raw }),
+        tx(uuid(30 + i), { narration_raw, review_status: "imported" }),
+      ]);
+      const choice = { user_id: "u1", direction: "debit", resolution_type: "expense", category_id: "c1", holding_id: null };
+      fake.tables.payee_choices = [{ ...choice, payee_key: "PICKED ONE", mode: "always" }, { ...choice, payee_key: "A FRIEND", mode: null }];
+      expect(await modes()).toEqual(["always", "always", "always", "always", "ask", "ask", "always", "always"]);
+      fake.tables.payee_choices[0]!.mode = "ask";
+      expect(await modes()).toEqual(["always", "always", "always", "always", "ask", "ask", "ask", "ask"]);
+      profile().ai_sorting = false;
+      expect(await modes()).toEqual(["always", "always", "always", "always", "always", "always", "ask", "ask"]);
+    });
+
+    it("keeps the mode a payee has for money out apart from money in", async () => {
+      const choice = { user_id: "u1", payee_key: "CORNER SHOP", resolution_type: "expense", category_id: "c1", holding_id: null };
+      fake.tables.payee_choices = [{ ...choice, direction: "debit", mode: "ask" }];
+      fake.tables.imported_transactions = [tx(WAITING), tx(SAVED, { direction: "credit" })];
+      expect(await modes()).toEqual(["ask", "always"]);
+    });
+
+    it("has no mode for a row without a payee, or that a rule before remembered payees sorts", async () => {
+      const chosen = { chosen: true, remember: false, mode: null };
+      fake.tables.imported_transactions = [
+        tx(uuid(20), { narration_raw: "400010" }),
+        tx(uuid(21), { staging_meta: { own_account: true } }),
+        // Under the owner's choice, and on a saved row, the stored rule counts.
+        tx(uuid(22), { resolution_type: "expense", staging_meta: { ...chosen, sorted_by: "reversal" } }),
+        tx(uuid(23), { review_status: "imported", staging_meta: { ...chosen, sorted_by: "sip" } }),
+        tx(uuid(24), { review_status: "skipped", staging_meta: { own_account: true } }),
+        tx(uuid(25), { resolution_type: "expense", staging_meta: { ...chosen, sorted_by: "known_name" } }),
+        tx(uuid(26), { review_status: "imported", staging_meta: { chosen: false, sorted_by: "ai" } }),
+      ];
+      expect(await modes()).toEqual([null, null, null, null, null, "ask", "ask"]);
+    });
   });
 
   it.each(["import_batches", "imported_transactions", "monthly_salary", "holdings", "categories", "month_locks"])(

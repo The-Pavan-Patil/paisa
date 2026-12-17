@@ -7,20 +7,18 @@ import { apiError, badRequest, notFound, serverError, unauthorized } from "@/lib
 import { undoResponse } from "@/lib/http/undo-response";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { reviewGroup } from "@/lib/domain/importReview";
-import { mergeChoice, stagingChoice, stagingOwnAccount } from "@/lib/domain/stagingMeta";
+import { mergeChoice, stagingSortedBy } from "@/lib/domain/stagingMeta";
+import { aiReady } from "@/lib/integrations/openrouter";
 import { loadHoldingRows } from "@/lib/queries/holdings";
+import { bankText, loadCategories, loadOwnNames, toSortable, unansweredPayees } from "@/lib/queries/importRows";
 import { loadSortContext } from "@/lib/queries/sortContext";
 import { readPayee } from "@/lib/sorting/payee";
-import { SORTED_BY, sortRows, type SortableRow } from "@/lib/sorting/sortRows";
-import type { DbClient } from "@/types/supabase";
+import { payeeMode } from "@/lib/sorting/payeeMode";
+import { beatsPayee, SORTED_BY, sortRows } from "@/lib/sorting/sortRows";
 
-type ImportedTxn = Database["public"]["Tables"]["imported_transactions"]["Row"];
 type ImportedTxnUpdate = Database["public"]["Tables"]["imported_transactions"]["Update"];
 
 const idSchema = z.string().uuid();
-
-const bankText = (row: Pick<ImportedTxn, "narration_raw" | "description_raw">) =>
-  row.narration_raw ?? row.description_raw ?? "";
 
 const patchItemSchema = z.object({
   id: z.string().uuid(),
@@ -50,32 +48,6 @@ const lookupFailed = (e: unknown) =>
   serverError(e instanceof Error ? e.message : "Could not load this upload", { code: "lookup_failed" });
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-async function loadCategories(supabase: DbClient, userId: string) {
-  const { data, error } = await supabase
-    .from("categories")
-    .select("id, name, is_expense")
-    .eq("user_id", userId)
-    .order("name", { ascending: true });
-  if (error) throw new Error(error.message);
-  return data ?? [];
-}
-
-function toSortable(row: ImportedTxn): SortableRow {
-  return {
-    id: row.id,
-    date: row.txn_date,
-    direction: row.direction,
-    amountPaise: row.amount_paise,
-    narration: bankText(row),
-    bankRef: row.bank_ref,
-    // Uploads from before this was stored have the old parser's answer.
-    ownAccount: stagingOwnAccount(row.staging_meta) ?? row.detected_type === "own_transfer",
-    chosen: stagingChoice(row.staging_meta).chosen
-      ? { type: row.resolution_type, category: row.resolved_category_name, holdingId: row.holding_id }
-      : undefined,
-  };
-}
 
 export async function GET(_req: Request, ctx: { params: Promise<{ batchId: string }> }) {
   const { batchId } = await ctx.params;
@@ -115,30 +87,40 @@ export async function GET(_req: Request, ctx: { params: Promise<{ batchId: strin
       .order("txn_date", { ascending: true });
     if (error) throw new Error(error.message);
     const rows = data ?? [];
-    const waiting = rows.filter((r) => r.review_status === "pending");
+    const waiting = rows.filter((r) => r.review_status === "pending").map(toSortable);
 
-    const [categories, holdings, closedMonths, context] = await Promise.all([
+    const [categories, holdings, closedMonths, ownNames, context] = await Promise.all([
       loadCategories(supabase, user.id),
       loadHoldingRows(supabase, user.id),
       loadClosedMonths(supabase, user.id),
-      loadSortContext(supabase, user.id, [...new Set(waiting.map((r) => r.txn_date.slice(0, 7)))]),
+      loadOwnNames(supabase, user.id, batch.account_holder),
+      loadSortContext(supabase, user.id, [...new Set(waiting.map((r) => r.date.slice(0, 7)))]),
     ]);
 
-    const sortedById = sortRows(waiting.map(toSortable), context);
+    const sortedById = sortRows(waiting, context);
+    const newPayees = await unansweredPayees(supabase, user.id, waiting, sortedById, context, ownNames);
     const transactions = rows.map((row) => {
       const result = sortedById.get(row.id);
       // In the owner's own spelling. One they do not have is no category at all, so they are asked.
       const category = categories.find((c) => c.is_expense && result?.category && sameName(c.name, result.category));
       const sorted = result ? { ...result, category: category?.name ?? null } : null;
+      const { direction } = row;
+      const payeeKey = readPayee(bankText(row)).key;
+      const picked = context.choices.find((c) => c.direction === direction && c.payeeKey === payeeKey)?.mode ?? null;
+      // Under the owner's choice, and once a row is saved, the rule that sorted it is the stored one.
+      const rule = result && result.by !== "owner" ? result.by : stagingSortedBy(row.staging_meta);
       return {
         ...row,
         sorted,
-        payeeKey: readPayee(bankText(row)).key,
+        payeeKey,
+        /** How the payee is treated now. Null when remembering it would not change this row. */
+        mode: payeeKey === null || beatsPayee(rule) ? null : payeeMode({ direction, payeeKey, picked }, context.ai),
         group: reviewGroup({ review_status: row.review_status, sorted }),
       };
     });
 
-    return NextResponse.json({ batch, transactions, categories, holdings, closedMonths });
+    const ai = { on: context.ai.on, ready: aiReady(), newPayees: newPayees.length };
+    return NextResponse.json({ batch, transactions, categories, holdings, closedMonths, ai });
   } catch (e) {
     return lookupFailed(e);
   }
