@@ -1,9 +1,10 @@
+import { SORTED_BY, type SortedBy } from "@/lib/sorting/sortRows";
 import type { Json } from "@/types/database";
 
 /**
- * `imported_transactions.staging_meta`: what the upload knew about a row (`own_account`) and what the owner
- * decided in the review (`chosen`, `remember`). The save function reads `remember`, and writes what became of
- * a salary row (`salary_outcome`).
+ * `imported_transactions.staging_meta`: what the upload knew about a row (`own_account`), the rule that sorted
+ * it (`sorted_by`) and what the owner decided in the review (`chosen`, `remember`). The save function reads
+ * `remember`, and writes what became of a salary row (`salary_outcome`).
  */
 function asRecord(meta: unknown): Record<string, unknown> {
   return meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>) : {};
@@ -20,16 +21,31 @@ export function stagingChoice(meta: unknown): { chosen: boolean; remember: boole
   return { chosen: chosen === true, remember: remember === true };
 }
 
+/** The rule that sorted the row, also when the owner then chose something else. */
+export function stagingSortedBy(meta: unknown): SortedBy | null {
+  const { sorted_by } = asRecord(meta);
+  const rule = SORTED_BY.find((by) => by === sorted_by);
+  // Rows saved before rules were stored.
+  return rule ?? (stagingOwnAccount(meta) ? "own_transfer" : null);
+}
+
 /** What the save made of a salary row. Null for one saved before this was stored. */
 export function stagingSalaryOutcome(meta: unknown): string | null {
   const value = asRecord(meta).salary_outcome;
   return typeof value === "string" ? value : null;
 }
 
-/** Only a row the owner decided is remembered. Fund names of older uploads go: a holding replaced them. */
-export function mergeChoice(existing: unknown, c: { chosen: boolean; remember: boolean }): Json {
+/**
+ * Only a row the owner decided is remembered. The rule under the owner's choice stays: a reversal they
+ * changed is still a reversal. Fund names of older uploads go: a holding replaced them.
+ */
+export function mergeChoice(
+  existing: unknown,
+  c: { chosen: boolean; remember: boolean; sortedBy: SortedBy | null },
+): Json {
   const rest = { ...asRecord(existing) };
   delete rest.fund_name;
   delete rest.requires_fund_name;
+  if (c.sortedBy !== "owner") rest.sorted_by = c.sortedBy;
   return { ...rest, chosen: c.chosen, remember: c.chosen && c.remember } as Json;
 }

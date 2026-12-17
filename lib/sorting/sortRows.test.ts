@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Sip } from "./sip";
-import { sortRows, type SortableRow, type SortContext, type Sorted } from "./sortRows";
+import { beatsPayee, sortRows, type SortableRow, type SortContext, type Sorted } from "./sortRows";
 
 const NONE: SortContext = {
   employerName: null,
@@ -35,21 +35,42 @@ const sort = (rows: SortableRow[], ctx: Partial<SortContext> = {}): Sorted[] => 
 
 const SWIGGY = "UPI-SWIGGY LIMITED-SWIGGY@EXAMPLE-EXMP0000001-400005-PAY";
 const MANDATE = "ACH D- T0001-ABC123";
-const PENDING: Sorted = { type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null };
+const PENDING: Sorted = { type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null, by: null };
 const fund = (over: Partial<Sip> = {}): Sip => ({
   holdingId: "h1", name: "Example Flexi", amountPaise: 500_000, day: 5, payeeKey: null, ...over,
 });
 
 describe("sortRows", () => {
+  it("says which rule sorted a row", () => {
+    const by = (rows: SortableRow[], ctx: Partial<SortContext> = {}) => sort(rows, ctx).map((s) => s.by);
+    const choices: SortContext["choices"] = [
+      { direction: "debit", payeeKey: "SWIGGY LIMITED", type: "expense", category: "Travel", holdingId: null },
+    ];
+    const ref = { bankRef: "400006" };
+    expect(by([debit(SWIGGY, 500, { chosen: { type: "expense", category: "Food", holdingId: null } })])).toEqual(["owner"]);
+    expect(by([debit(SWIGGY, 500, { ownAccount: true })])).toEqual(["own_transfer"]);
+    expect(by([debit(SWIGGY, 500, ref), credit("REV", 500, ref)])).toEqual(["reversal", "reversal"]);
+    expect(by([pay(82000)], SET)).toEqual(["salary"]);
+    expect(by([debit(MANDATE, 5000)], { sips: [fund()] })).toEqual(["sip"]);
+    expect(by([debit(SWIGGY)], { choices })).toEqual(["payee"]);
+    expect(by([debit(SWIGGY)])).toEqual(["known_name"]);
+    expect(by([debit("UPI-A FRIEND-F@EXAMPLE-EXMP0000001-400005-X")])).toEqual([null]);
+  });
+
+  it("trusts some rules more than a remembered payee", () => {
+    for (const by of ["own_transfer", "reversal", "salary", "sip"] as const) expect(beatsPayee(by)).toBe(true);
+    for (const by of ["owner", "payee", "known_name", null] as const) expect(beatsPayee(by)).toBe(false);
+  });
+
   it("leaves out money between the owner's accounts, whatever else it looks like", () => {
     const own = pay(82000, { ownAccount: true });
     expect(sort([own], SET)).toEqual([
-      { ...PENDING, type: "own_transfer", sure: true, reason: "Between your own accounts" },
+      { ...PENDING, type: "own_transfer", sure: true, reason: "Between your own accounts", by: "own_transfer" },
     ]);
   });
 
   describe("reversed payments", () => {
-    const reversed = { ...PENDING, type: "ignore", sure: true, reason: "Reversed on 12 Dec" };
+    const reversed = { ...PENDING, type: "ignore", sure: true, reason: "Reversed on 12 Dec", by: "reversal" };
 
     it("are both left out", () => {
       const rows = [
@@ -81,7 +102,7 @@ describe("sortRows", () => {
   });
 
   describe("salary", () => {
-    const salary = { ...PENDING, type: "salary_credit" };
+    const salary = { ...PENDING, type: "salary_credit", by: "salary" };
 
     it("confirms the amount already set", () => {
       expect(sort([pay(82000)], SET)).toEqual([
@@ -163,7 +184,7 @@ describe("sortRows", () => {
   });
 
   describe("SIPs", () => {
-    const investment = { ...PENDING, type: "investment_debit", holdingId: "h1" };
+    const investment = { ...PENDING, type: "investment_debit", holdingId: "h1", by: "sip" };
 
     it("are sure once the payee is known", () => {
       expect(sort([debit(MANDATE, 5000)], { sips: [fund({ payeeKey: "ACH T0001" })] })).toEqual([
@@ -209,7 +230,7 @@ describe("sortRows", () => {
 
     it("beat the well-known names", () => {
       expect(sort([debit(SWIGGY)], { choices: [choice({})] })).toEqual([
-        { ...PENDING, type: "expense", category: "Shopping", sure: true, reason: "You chose this before" },
+        { ...PENDING, type: "expense", category: "Shopping", sure: true, reason: "You chose this before", by: "payee" },
       ]);
     });
 
@@ -224,7 +245,7 @@ describe("sortRows", () => {
     it("fill in an investment's holding, but are not sure of it", () => {
       const choices = [choice({ payeeKey: "ACH T0001", type: "investment_debit", category: null, holdingId: "h9" })];
       expect(sort([debit(MANDATE, 5000)], { choices })).toEqual([
-        { ...PENDING, type: "investment_debit", holdingId: "h9", reason: "You chose this before" },
+        { ...PENDING, type: "investment_debit", holdingId: "h9", reason: "You chose this before", by: "payee" },
       ]);
     });
 
@@ -242,8 +263,8 @@ describe("sortRows", () => {
   describe("well-known names", () => {
     it("sort a debit", () => {
       expect(sort([debit(SWIGGY), debit("UPI-ZERODHA BROKING-Z@EXAMPLE-EXMP0000001-400005-PAY")])).toEqual([
-        { ...PENDING, type: "expense", category: "Food", sure: true, reason: "Known name: Swiggy" },
-        { ...PENDING, type: "investment_debit", reason: "Known name: Zerodha" },
+        { ...PENDING, type: "expense", category: "Food", sure: true, reason: "Known name: Swiggy", by: "known_name" },
+        { ...PENDING, type: "investment_debit", reason: "Known name: Zerodha", by: "known_name" },
       ]);
     });
 
@@ -261,7 +282,7 @@ describe("sortRows", () => {
   });
 
   describe("a row the owner decided", () => {
-    const yours = { ...PENDING, sure: true, reason: "Your choice" };
+    const yours = { ...PENDING, sure: true, reason: "Your choice", by: "owner" };
     const chosen = (type: "expense" | "investment_debit" | "ignore" | "salary_credit", over: object = {}) => ({
       chosen: { type, category: null, holdingId: null, ...over },
     });

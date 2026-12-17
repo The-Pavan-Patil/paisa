@@ -35,6 +35,10 @@ export type SortContext = {
   }[];
 };
 
+export const SORTED_BY = ["owner", "own_transfer", "reversal", "salary", "sip", "payee", "known_name"] as const;
+/** The rule that decided a row. */
+export type SortedBy = (typeof SORTED_BY)[number];
+
 export type Sorted = {
   type:
     | "salary_credit"
@@ -51,18 +55,29 @@ export type Sorted = {
   /** Shown to the owner. */
   reason: string | null;
   flag: "confirms_salary" | "sip_amount_changed" | null;
+  /** Null when no rule applied. */
+  by: SortedBy | null;
 };
+
+const BEFORE_PAYEES: ReadonlySet<SortedBy | null> = new Set(["own_transfer", "reversal", "salary", "sip"] as const);
+
+/** These rules come before remembered payees, so remembering a payee does not change what they decide. */
+export function beatsPayee(by: SortedBy | null): boolean {
+  return BEFORE_PAYEES.has(by);
+}
 
 const REVERSAL_DAYS = 5;
 const SALARY_WORD = /(?<![a-z])salary(?![a-z])/i;
 
-const PENDING: Sorted = { type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null };
+const PENDING: Sorted = {
+  type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null, by: null,
+};
 
 const monthOf = (row: SortableRow) => row.date.slice(0, 7);
 const days = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
 
 /** Types from before statement imports had their own. */
-function currentType(type: ImportResolutionType): Sorted["type"] {
+export function currentType(type: ImportResolutionType): Sorted["type"] {
   if (type === "credit") return "additional_credit";
   return type === "investment" ? "investment_debit" : type;
 }
@@ -114,7 +129,7 @@ function sortSalaries(rows: SortableRow[], ctx: SortContext): Map<string, Sorted
         (a, b) =>
           compare(b.amountPaise, a.amountPaise) || a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
       );
-    const salary: Sorted = { ...PENDING, type: "salary_credit", sure: true };
+    const salary: Sorted = { ...PENDING, type: "salary_credit", sure: true, by: "salary" };
     if (saved && compare(saved.amountPaise, first!.amountPaise) >= 0) {
       others.push(first!);
     } else if (set === undefined) {
@@ -133,7 +148,7 @@ function sortSalaries(rows: SortableRow[], ctx: SortContext): Map<string, Sorted
 }
 
 function sortSip(match: SipMatch, row: SortableRow, sips: Sip[]): Sorted {
-  const investment: Sorted = { ...PENDING, type: "investment_debit" };
+  const investment: Sorted = { ...PENDING, type: "investment_debit", by: "sip" };
   const amount = formatPaise(row.amountPaise);
   if (match.kind === "several") {
     return { ...investment, reason: `Could be any of ${match.holdingIds.length} SIPs of ${amount}` };
@@ -166,19 +181,21 @@ export function sortRows(rows: SortableRow[], ctx: SortContext): Map<string, Sor
   for (const { id, chosen } of rows) {
     if (!chosen) continue;
     const { category, holdingId } = chosen;
-    result.set(id, { ...PENDING, type: currentType(chosen.type), category, holdingId, sure: true, reason: "Your choice" });
+    const type = currentType(chosen.type);
+    result.set(id, { ...PENDING, type, category, holdingId, sure: true, reason: "Your choice", by: "owner" });
   }
 
   for (const row of left()) {
     if (row.ownAccount) {
-      result.set(row.id, { ...PENDING, type: "own_transfer", sure: true, reason: "Between your own accounts" });
+      const reason = "Between your own accounts";
+      result.set(row.id, { ...PENDING, type: "own_transfer", sure: true, reason, by: "own_transfer" });
     }
   }
 
   // A charge the owner counts as an expense is not undone by its refund, so that pair is left open.
   for (const [id, date] of findReversals([...left(), ...chosenAs("ignore")])) {
     if (result.has(id)) continue;
-    result.set(id, { ...PENDING, type: "ignore", sure: true, reason: `Reversed on ${formatDay(date)}` });
+    result.set(id, { ...PENDING, type: "ignore", sure: true, reason: `Reversed on ${formatDay(date)}`, by: "reversal" });
   }
 
   const salaries = [...left().filter((r) => looksLikeSalary(r, ctx)), ...chosenAs("salary_credit")];
@@ -213,14 +230,14 @@ export function sortRows(rows: SortableRow[], ctx: SortContext): Map<string, Sor
       // One broker or clearing house can stand for many funds, so the holding is only a suggestion.
       const sure = type !== "investment_debit";
       const { category, holdingId } = choice;
-      result.set(row.id, { ...PENDING, type, category, holdingId, sure, reason: "You chose this before" });
+      result.set(row.id, { ...PENDING, type, category, holdingId, sure, reason: "You chose this before", by: "payee" });
       continue;
     }
 
     const known = row.direction === "debit" ? wellKnown(payee.searchText) : null;
     if (known) {
       const { type, category, sure, name } = known;
-      result.set(row.id, { ...PENDING, type, category, sure, reason: `Known name: ${name}` });
+      result.set(row.id, { ...PENDING, type, category, sure, reason: `Known name: ${name}`, by: "known_name" });
       continue;
     }
 

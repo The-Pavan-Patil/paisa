@@ -11,10 +11,12 @@ import {
   type RowState,
 } from "./reviewEdits";
 
-const PENDING: Sorted = { type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null };
-const FOOD: Sorted = { ...PENDING, type: "expense", category: "Food", sure: true, reason: "Known name: Swiggy" };
-const SIP: Sorted = { ...PENDING, type: "investment_debit", holdingId: "sip", reason: "Looks like your SIP" };
-const BROKER: Sorted = { ...PENDING, type: "investment_debit", reason: "Known name: Zerodha" };
+const PENDING: Sorted = {
+  type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null, by: null,
+};
+const FOOD: Sorted = { ...PENDING, type: "expense", category: "Food", sure: true, reason: "Known name: Swiggy", by: "known_name" };
+const SIP: Sorted = { ...PENDING, type: "investment_debit", holdingId: "sip", reason: "Looks like your SIP", by: "sip" };
+const BROKER: Sorted = { ...PENDING, type: "investment_debit", reason: "Known name: Zerodha", by: "known_name" };
 
 const row = (id: string, sorted: Sorted = PENDING, over: Partial<ReviewRow> = {}): ReviewRow => {
   const base = { id, direction: "debit" as const, payeeKey: "SHOP", group: reviewGroup({ review_status: "pending", sorted }), sorted };
@@ -124,7 +126,9 @@ describe("the other rows of the same payee", () => {
   });
 
   it("keep a better guess: their own SIP, or a salary", () => {
-    const salary: Sorted = { ...PENDING, type: "salary_credit", reason: "Your salary is ₹82,000. This is ₹85,000." };
+    const salary: Sorted = {
+      ...PENDING, type: "salary_credit", reason: "Your salary is ₹82,000. This is ₹85,000.", by: "salary",
+    };
     expect(after([row("a"), row("b", SIP)], ["a", asFood]).b).toEqual(row("b", SIP).state);
     const credit = { direction: "credit" as const };
     const rows = [row("a", PENDING, credit), row("b", salary, credit)];

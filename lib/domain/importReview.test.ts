@@ -36,7 +36,7 @@ describe("rowAccessText", () => {
 
 describe("reviewGroup", () => {
   const sorted = (over: Partial<Sorted>): Sorted => ({
-    type: "expense", category: "Food", holdingId: null, sure: true, reason: null, flag: null, ...over,
+    type: "expense", category: "Food", holdingId: null, sure: true, reason: null, flag: null, by: "known_name", ...over,
   });
   const group = (over: Partial<Sorted>) => reviewGroup({ review_status: "pending", sorted: sorted(over) });
 

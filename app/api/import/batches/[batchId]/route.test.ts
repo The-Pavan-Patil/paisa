@@ -20,7 +20,8 @@ const tx = (id: string, over: object = {}) => ({
   holding_id: null, payee_key: null, detected_type: null, staging_meta: { own_account: false }, ...over,
 });
 const item = (over: object = {}) => ({
-  id: WAITING, resolved_type: "expense", resolved_category: "Food", holding_id: null, chosen: true, remember: true, ...over,
+  id: WAITING, resolved_type: "expense", resolved_category: "Food", holding_id: null, chosen: true, remember: true,
+  sorted_by: null, ...over,
 });
 
 const get = async () => {
@@ -122,9 +123,17 @@ describe("PATCH /api/import/batches/[batchId]", () => {
       resolved_category_name: "Travel",
       holding_id: null,
       payee_key: "CORNER SHOP",
-      staging_meta: { own_account: false, chosen: true, remember: true },
+      staging_meta: { own_account: false, chosen: true, remember: true, sorted_by: null },
       review_status: "pending",
     });
+  });
+
+  it("stores which rule sorted the row, and keeps it under the owner's choice", async () => {
+    await patch([item({ chosen: false, sorted_by: "sip" })]);
+    expect(row(WAITING).staging_meta).toMatchObject({ chosen: false, sorted_by: "sip" });
+    await patch([item({ sorted_by: "owner" })]);
+    expect(row(WAITING).staging_meta).toMatchObject({ chosen: true, sorted_by: "sip" });
+    expect(await patch([item({ sorted_by: "magic" })])).toMatchObject({ status: 400, json: { error: { code: "invalid_body" } } });
   });
 
   it("keeps a chosen row as it is, although a rule says otherwise", async () => {

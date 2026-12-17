@@ -185,6 +185,7 @@ function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
             holding_id: r.state.holdingId,
             chosen: r.state.chosen,
             remember: r.state.remember && canRemember(r),
+            sorted_by: r.sorted.by,
           })),
         ),
       });

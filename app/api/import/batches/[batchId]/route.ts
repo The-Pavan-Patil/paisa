@@ -10,7 +10,7 @@ import { reviewGroup } from "@/lib/domain/importReview";
 import { mergeChoice, stagingChoice, stagingOwnAccount } from "@/lib/domain/stagingMeta";
 import { loadSortContext } from "@/lib/queries/sortContext";
 import { readPayee } from "@/lib/sorting/payee";
-import { sortRows, type SortableRow } from "@/lib/sorting/sortRows";
+import { SORTED_BY, sortRows, type SortableRow } from "@/lib/sorting/sortRows";
 import type { DbClient } from "@/types/supabase";
 
 type ImportedTxn = Database["public"]["Tables"]["imported_transactions"]["Row"];
@@ -37,6 +37,8 @@ const patchItemSchema = z.object({
   /** The owner decided this row. One that Paisa sorted is sorted again next time. */
   chosen: z.boolean(),
   remember: z.boolean(),
+  /** The rule that sorted it, as the review showed it. */
+  sorted_by: z.enum(SORTED_BY).nullable(),
 });
 
 const patchBodySchema = z.array(patchItemSchema).min(1);
@@ -245,6 +247,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
         staging_meta: mergeChoice(row.staging_meta, {
           chosen: item.chosen,
           remember: item.remember && item.resolved_type !== "salary_credit",
+          sortedBy: item.sorted_by,
         }),
       },
     });
