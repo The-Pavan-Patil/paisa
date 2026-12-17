@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { stagingSortedBy } from "@/lib/domain/stagingMeta";
+import { isSortedByAi, stagingSortedBy } from "@/lib/domain/stagingMeta";
 import { readPayee } from "@/lib/sorting/payee";
 import { beatsPayee } from "@/lib/sorting/sortRows";
-import type { Database } from "@/types/database";
+import type { Database, PayeeMode } from "@/types/database";
 
 /** What money out can be once it is saved. The last two have no ledger entry. */
 export const SAVED_TYPES = ["expense", "investment_debit", "own_transfer", "ignore"] as const;
@@ -20,8 +20,13 @@ export type SavedPayment = {
   categoryId: string | null;
   holdingId: string | null;
   payeeKey: string | null;
-  /** It has a payee, and no rule that comes before remembered payees sorted it. */
-  canRemember: boolean;
+  /** The model sorted it, and the owner has not corrected it. */
+  byAi: boolean;
+  /**
+   * How its payee is treated now. Null when nothing names the payee, or a rule that comes before remembered
+   * payees sorted it. Then a correction holds only for this payment.
+   */
+  mode: PayeeMode | null;
 };
 
 export type SavedRow = Pick<
@@ -43,8 +48,15 @@ export function payeeKeyOf(row: Pick<SavedRow, "narration_raw" | "description_ra
   return readPayee(row.narration_raw ?? row.description_raw ?? "").key;
 }
 
-/** The entry is what counts. The row's own text can still hold a category's old name. */
-export function toSavedPayment(row: SavedRow, entry: LinkedEntry | null): SavedPayment {
+/**
+ * The entry is what counts. The row's own text can still hold a category's old name. `modeOf` says how a
+ * payee is treated now.
+ */
+export function toSavedPayment(
+  row: SavedRow,
+  entry: LinkedEntry | null,
+  modeOf: (payeeKey: string) => PayeeMode | null,
+): SavedPayment {
   const payeeKey = payeeKeyOf(row);
   const type =
     entry === null
@@ -64,7 +76,8 @@ export function toSavedPayment(row: SavedRow, entry: LinkedEntry | null): SavedP
     categoryId: entry?.category_id ?? null,
     holdingId: entry?.holding_id ?? null,
     payeeKey,
-    canRemember: payeeKey !== null && !beatsPayee(stagingSortedBy(row.staging_meta)),
+    byAi: isSortedByAi(row.staging_meta),
+    mode: payeeKey === null || beatsPayee(stagingSortedBy(row.staging_meta)) ? null : modeOf(payeeKey),
   };
 }
 
@@ -82,7 +95,10 @@ export const correctionSchema = z.object({
   type: z.enum(SAVED_TYPES),
   categoryId: z.string().uuid().nullable(),
   holdingId: z.string().uuid().nullable(),
+  /** False for "Just this time". */
   remember: z.boolean(),
+  /** Null when the owner did not pick one. Then the payee stays as it is treated now. */
+  mode: z.enum(["always", "ask"]).nullable(),
   /** The other payments the owner agreed to change with it. */
   otherIds: z.array(z.string().uuid()),
 });

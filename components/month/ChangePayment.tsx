@@ -12,7 +12,7 @@ import { isUnfinished } from "@/lib/domain/importReview";
 import type { CorrectionInput, SavedPayment, SavedType } from "@/lib/domain/savedPayments";
 import { useAsyncAction } from "@/lib/hooks/use-async-action";
 
-type Others = { ids: string[]; closed: number };
+type Others = { ids: string[]; closed: number; allByAi: boolean };
 type ErrorBody = { error?: { message?: string } };
 
 /** The form that corrects one saved payment, and offers the payee's others with it. */
@@ -35,13 +35,18 @@ export function ChangePayment({
     category: categories.find((c) => c.id === payment.categoryId)?.name ?? null,
     holdingId: payment.holdingId,
   });
-  const [mode, setMode] = useState<ModeChoice>("always");
+  const [pickedMode, setPickedMode] = useState<ModeChoice | null>(null);
   const [others, setOthers] = useState<Others | "loading" | "failed">("loading");
-  const [alsoChange, setAlsoChange] = useState(false);
+  const [pickedAlso, setPickedAlso] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const hasMode = payment.mode !== null;
+  const mode = pickedMode ?? payment.mode ?? "once";
+  // The others are probably wrong too when the model sorted them, and not when the owner did.
+  const alsoChange = pickedAlso ?? (typeof others === "object" && others.allByAi);
+
   useEffect(() => {
-    if (!payment.canRemember) return;
+    if (!hasMode) return;
     const controller = new AbortController();
     fetch(`/api/saved-payments/${payment.id}`, { signal: controller.signal })
       .then(async (res) => {
@@ -51,7 +56,7 @@ export function ChangePayment({
         if (!controller.signal.aborted) setOthers("failed");
       });
     return () => controller.abort();
-  }, [payment.id, payment.canRemember]);
+  }, [payment.id, hasMode]);
 
   const change = (next: Partial<SortValue>) => {
     const { type, category, holdingId } = { ...value, ...next };
@@ -67,7 +72,8 @@ export function ChangePayment({
       type: value.type as SavedType,
       categoryId: categories.find((c) => c.name === value.category)?.id ?? null,
       holdingId: value.holdingId,
-      remember: payment.canRemember && mode === "always",
+      remember: mode !== "once",
+      mode: pickedMode === "once" ? null : pickedMode,
       otherIds: alsoChange && typeof others === "object" ? others.ids : [],
     };
     setError(null);
@@ -114,14 +120,14 @@ export function ChangePayment({
         onChange={change}
       />
 
-      {payment.canRemember ? (
+      {hasMode ? (
         <>
           <ModeChoices
             name={payment.name}
-            options={["always", "once"]}
+            options={["always", "once", "ask"]}
             value={mode}
             disabled={saving}
-            onChange={setMode}
+            onChange={setPickedMode}
           />
           {typeof others === "object" && others.ids.length ? (
             <label htmlFor={`${id}-others`} className="flex w-fit items-start gap-2 text-zinc-700">
@@ -131,7 +137,7 @@ export function ChangePayment({
                 className="size-4 shrink-0"
                 checked={alsoChange}
                 disabled={saving}
-                onChange={(e) => setAlsoChange(e.target.checked)}
+                onChange={(e) => setPickedAlso(e.target.checked)}
               />
               {othersText}
             </label>

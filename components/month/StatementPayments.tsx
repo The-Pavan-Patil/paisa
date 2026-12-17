@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import type { CategoryRow } from "@/components/import/SortFields";
 import { ChangePayment } from "@/components/month/ChangePayment";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { HoldingRow } from "@/lib/domain/holdings";
 import { sortedAsText } from "@/lib/domain/importMessages";
 import type { SavedPayment } from "@/lib/domain/savedPayments";
+import { useKeepPlace } from "@/lib/hooks/use-keep-place";
 import { formatPaise } from "@/lib/money";
 import { formatDay } from "@/lib/month";
 
@@ -20,6 +23,12 @@ export function StatementPayments({
   holdings,
   closed,
 }: Choices & { payments: SavedPayment[]; closed: boolean }) {
+  const { listRef, keepPlace } = useKeepPlace<HTMLUListElement>(payments);
+  const [onlyAi, setOnlyAi] = useState(false);
+  const byAi = payments.filter((p) => p.byAi);
+  // The last one was corrected, so the filter goes away. Left on, it would show an empty list.
+  if (onlyAi && !byAi.length) setOnlyAi(false);
+
   if (!payments.length) {
     return (
       <p className="text-xs text-zinc-600">
@@ -31,11 +40,31 @@ export function StatementPayments({
     );
   }
   return (
-    <ul className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
-      {payments.map((p) => (
-        <PaymentRow key={p.id} payment={p} categories={categories} holdings={holdings} closed={closed} />
-      ))}
-    </ul>
+    <div className="space-y-2">
+      {byAi.length ? (
+        <Button
+          type="button"
+          size="sm"
+          variant={onlyAi ? "default" : "outline"}
+          aria-pressed={onlyAi}
+          onClick={() => setOnlyAi(!onlyAi)}
+        >
+          Sorted by AI ({byAi.length})
+        </Button>
+      ) : null}
+      <ul ref={listRef} className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
+        {(onlyAi ? byAi : payments).map((p, i) => (
+          <PaymentRow
+            key={p.id}
+            payment={p}
+            categories={categories}
+            holdings={holdings}
+            closed={closed}
+            onCorrected={() => keepPlace(i)}
+          />
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -44,7 +73,8 @@ function PaymentRow({
   categories,
   holdings,
   closed,
-}: Choices & { payment: SavedPayment; closed: boolean }) {
+  onCorrected,
+}: Choices & { payment: SavedPayment; closed: boolean; onCorrected: () => void }) {
   const router = useRouter();
   const formId = useId();
   const changeButton = useRef<HTMLButtonElement>(null);
@@ -70,10 +100,16 @@ function PaymentRow({
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-zinc-600">
           <span>{sortedAsText(payment.type, detail)}</span>
+          {payment.byAi ? (
+            <Badge variant="muted" className="px-1.5 py-0 text-[10px]" title="Sorted by AI">
+              AI
+            </Badge>
+          ) : null}
           {closed ? null : (
             <button
               ref={changeButton}
               type="button"
+              data-place
               className="rounded-sm underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
               aria-label={`Change ${payment.name}, ${formatPaise(payment.amountPaise)}`}
               aria-expanded={changing}
@@ -93,6 +129,7 @@ function PaymentRow({
             holdings={holdings}
             onSaved={() => {
               close();
+              onCorrected();
               router.refresh();
             }}
             onCancel={close}

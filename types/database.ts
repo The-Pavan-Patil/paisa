@@ -775,10 +775,6 @@ export interface Database {
         Args: { p_direction: "credit" | "debit"; p_payee_key: string };
         Returns: { status: "forgotten" } | { status: "not_found" };
       };
-      delete_payee_choice: {
-        Args: { p_id: string };
-        Returns: { status: "deleted" } | { status: "not_found" };
-      };
       undo_statement_import_batch: {
         Args: { p_batch_id: string };
         Returns:

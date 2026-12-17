@@ -5,16 +5,18 @@ import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { updateDefaultSalaryTemplate, updateEmployerName, updateUserName } from "@/app/actions/profile";
 import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
-import { RememberedPayees } from "@/components/settings/RememberedPayees";
+import { AiSortingSwitch } from "@/components/settings/AiSortingSwitch";
+import { Payees } from "@/components/settings/Payees";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
-import { loadRememberedPayees } from "@/lib/queries/payeeChoices";
+import { aiReady } from "@/lib/integrations/openrouter";
+import { loadPayees } from "@/lib/queries/payees";
 import { monthKeyFromDate } from "@/lib/month";
 import Link from "next/link";
 import type { Database } from "@/types/database";
 
 type ProfileRow = Pick<
   Database["public"]["Tables"]["profiles"]["Row"],
-  "id" | "email" | "full_name" | "employer_name" | "default_salary_paise"
+  "id" | "email" | "full_name" | "employer_name" | "default_salary_paise" | "ai_sorting"
 >;
 
 export default async function SettingsPage() {
@@ -27,11 +29,11 @@ export default async function SettingsPage() {
   const [{ data: profileRaw }, closedMonths, payees] = await Promise.all([
     supabase
       .from("profiles")
-      .select("id, email, full_name, employer_name, default_salary_paise")
+      .select("id, email, full_name, employer_name, default_salary_paise, ai_sorting")
       .eq("id", user.id)
       .maybeSingle(),
     loadClosedMonths(supabase, user.id),
-    loadRememberedPayees(supabase, user.id),
+    loadPayees(supabase, user.id),
   ]);
   const profile = profileRaw as ProfileRow | null;
 
@@ -90,10 +92,11 @@ export default async function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Remembered payees</CardTitle>
+          <CardTitle>Payees</CardTitle>
         </CardHeader>
-        <CardContent>
-          <RememberedPayees payees={payees} />
+        <CardContent className="space-y-4">
+          <AiSortingSwitch on={profile?.ai_sorting ?? false} ready={aiReady()} />
+          <Payees payees={payees} />
         </CardContent>
       </Card>
 
