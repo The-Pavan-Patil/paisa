@@ -698,6 +698,23 @@ export interface Database {
         Args: { p_id: string };
         Returns: { status: "deleted" } | { status: "in_use"; entries: number } | { status: "not_found" };
       };
+      correct_saved_payments: {
+        Args: {
+          p_id: string;
+          p_other_ids: string[];
+          p_type: ImportResolutionType;
+          p_category_id: string | null;
+          p_holding_id: string | null;
+          p_payee_key: string | null;
+          p_remember: boolean;
+        };
+        Returns:
+          | { status: "corrected"; changed: number; closed_others: number; remembered: boolean }
+          | { status: "not_found" }
+          | { status: "month_closed"; months: string[] }
+          | { status: "category_needed" }
+          | { status: "holding_needed" };
+      };
       delete_payee_choice: {
         Args: { p_id: string };
         Returns: { status: "deleted" } | { status: "not_found" };
