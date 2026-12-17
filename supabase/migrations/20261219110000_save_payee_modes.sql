@@ -1,6 +1,12 @@
 -- Saving and correcting store the mode the owner picked with the payee they remember, and an upload stores
 -- the account holder's name. A choice without a mode keeps the one the payee already has.
 --
+-- A choice is remembered once (`staging_meta.remembered`). Undoing an upload and saving it again is no news about
+-- its payees, and the owner may have decided something else since.
+--
+-- A payment that is left out keeps the month it counted in (`staging_meta.month`), so putting it back does not
+-- move it to the month of its date.
+--
 -- The rest of these functions is as in 20261216110000, 20261217110000 and 20261218100000.
 
 begin;
@@ -157,6 +163,8 @@ declare
   v_moved          bigint;
   v_meta           jsonb;
   v_invested       uuid[] := '{}';
+  v_is_news        boolean;
+  v_news           uuid[] := '{}';
 begin
   -- region checks: nothing is written until all of them pass
 
@@ -311,12 +319,19 @@ begin
   loop
     v_type     := v_row.resolution_type;
     v_outcome  := v_plan ->> v_row.id::text;
-    v_meta     := coalesce(v_row.staging_meta, '{}'::jsonb);
+    v_meta     := coalesce(v_row.staging_meta, '{}'::jsonb) - 'month';
     v_table    := null;
     v_entry_id := null;
 
+    -- The owner chose this, wants the same next time, and no save has remembered it yet.
+    v_is_news := v_meta -> 'remember' = 'true'::jsonb and v_meta -> 'remembered' is distinct from 'true'::jsonb
+      and v_type <> 'salary_credit' and v_row.payee_key <> '';
+    if v_is_news then
+      v_meta := v_meta || jsonb_build_object('remembered', true);
+    end if;
+
     if v_type in ('ignore', 'own_transfer') then
-      update public.imported_transactions set review_status = 'skipped' where id = v_row.id;
+      update public.imported_transactions set review_status = 'skipped', staging_meta = v_meta where id = v_row.id;
 
     elsif v_type in ('investment_debit', 'investment') and v_row.direction = 'debit'
       and v_row.holding_type is not null then
@@ -447,22 +462,27 @@ begin
       v_saved := v_saved + 1;
     end if;
 
-    -- The owner chose this and wants the same next time. Rows come in date order, so the latest one wins.
-    if v_meta -> 'remember' = 'true'::jsonb and v_type <> 'salary_credit' and v_row.payee_key <> '' then
-      insert into public.payee_choices as c (
-        user_id, direction, payee_key, label, resolution_type, category_id, holding_id, mode
-      )
-      values (
-        v_uid, v_row.direction, v_row.payee_key,
-        coalesce(nullif(trim(v_row.normalized_merchant), ''), v_row.payee_key), v_type,
-        case when v_type = 'expense' then v_row.category_id end,
-        case when v_type = 'investment_debit' then v_row.holding_id end, v_meta ->> 'mode'
-      )
-      on conflict (user_id, direction, payee_key) do update
-      set label = excluded.label, resolution_type = excluded.resolution_type, category_id = excluded.category_id,
-          holding_id = excluded.holding_id, mode = coalesce(excluded.mode, c.mode), updated_at = now();
+    if v_is_news then
+      v_news := v_news || v_row.id;
     end if;
   end loop;
+
+  -- One payment decides for its payee: the latest with a mode the owner picked, or else the latest. A category
+  -- from one and a mode from another would be a choice the owner never made.
+  insert into public.payee_choices as c (
+    user_id, direction, payee_key, label, resolution_type, category_id, holding_id, mode
+  )
+  select distinct on (t.direction, t.payee_key)
+         v_uid, t.direction, t.payee_key, coalesce(nullif(trim(t.normalized_merchant), ''), t.payee_key),
+         t.resolution_type, e.category_id, case when t.resolution_type = 'investment_debit' then t.holding_id end,
+         t.staging_meta ->> 'mode'
+  from public.imported_transactions t
+  left join public.expense_entries e on t.linked_table = 'expense_entries' and e.id = t.linked_row_id
+  where t.user_id = v_uid and t.id = any (v_news)
+  order by t.direction, t.payee_key, (t.staging_meta ->> 'mode' is null), t.txn_date desc, t.id desc
+  on conflict (user_id, direction, payee_key) do update
+  set label = excluded.label, resolution_type = excluded.resolution_type, category_id = excluded.category_id,
+      holding_id = excluded.holding_id, mode = coalesce(excluded.mode, c.mode), updated_at = now();
 
   -- Each SIP learns its payee from the latest of its dates saved now. A date has one SIP debit, as in
   -- `matchSips`, and a top-up of the same amount a few days later is not it. So of all the saved debits on
@@ -574,7 +594,9 @@ begin
   left join public.expense_entries e on t.linked_table = 'expense_entries' and e.id = t.linked_row_id
   left join public.investment_entries i on t.linked_table = 'investment_entries' and i.id = t.linked_row_id
   left join public.month_locks l
-    on l.user_id = v_uid and l.month = coalesce(e.month, i.month, date_trunc('month', t.txn_date::timestamp)::date)
+    on l.user_id = v_uid
+    and l.month = coalesce(e.month, i.month, to_date(t.staging_meta ->> 'month', 'YYYY-MM'),
+                           date_trunc('month', t.txn_date::timestamp)::date)
   where t.id = p_id and t.user_id = v_uid and t.direction = 'debit' and t.review_status in ('imported', 'skipped');
   if v_found is null then
     return jsonb_build_object('status', 'not_found');
@@ -608,7 +630,8 @@ begin
     left join public.expense_entries e on t.linked_table = 'expense_entries' and e.id = t.linked_row_id
     left join public.investment_entries i on t.linked_table = 'investment_entries' and i.id = t.linked_row_id
     cross join lateral (
-      select coalesce(e.month, i.month, date_trunc('month', t.txn_date::timestamp)::date) as month
+      select coalesce(e.month, i.month, to_date(t.staging_meta ->> 'month', 'YYYY-MM'),
+                      date_trunc('month', t.txn_date::timestamp)::date) as month
     ) m
     where t.user_id = v_uid and t.direction = 'debit' and t.review_status in ('imported', 'skipped')
       and (t.id = p_id or t.id = any (p_other_ids))
@@ -629,7 +652,7 @@ begin
     then
       if p_remember and p_mode is not null then
         update public.imported_transactions
-        set staging_meta = staging_meta || jsonb_build_object('remember', true, 'mode', p_mode)
+        set staging_meta = staging_meta || jsonb_build_object('remember', true, 'remembered', true, 'mode', p_mode)
         where id = v_row.id and user_id = v_uid;
       end if;
       continue;
@@ -686,8 +709,12 @@ begin
         resolved_category_name = v_category,
         holding_id             = v_holding.id,
         payee_key              = coalesce(p_payee_key, payee_key),
-        staging_meta           = coalesce(staging_meta, '{}'::jsonb)
-                                 || jsonb_build_object('chosen', true, 'remember', p_remember, 'mode', p_mode),
+        staging_meta           = (coalesce(staging_meta, '{}'::jsonb) - 'month')
+                                 || jsonb_build_object('chosen', true, 'remember', p_remember,
+                                                       'remembered', p_remember, 'mode', p_mode)
+                                 || case when v_table is null
+                                      then jsonb_build_object('month', to_char(v_row.entry_month, 'YYYY-MM'))
+                                      else '{}'::jsonb end,
         linked_table           = v_table,
         linked_row_id          = v_entry_id,
         linked_expense_id      = case when p_type = 'expense' then v_entry_id end,

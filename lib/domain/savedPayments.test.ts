@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { correctionSchema, sortedTheSameWay, toSavedPayment, type SavedPayment } from "./savedPayments";
+import { changesOthers, correctionSchema, sortedTheSameWay, toSavedPayment, type SavedPayment } from "./savedPayments";
 
 const ROW = {
   id: "r1", txn_date: "2026-12-01", amount_paise: 30_000, normalized_merchant: "UPI from Corner Shop",
@@ -64,6 +64,20 @@ describe("sortedTheSameWay", () => {
   it("is false without a payee, because nothing says they are the same", () => {
     const unknown = { ...payment, payeeKey: null };
     expect(sortedTheSameWay(unknown, unknown)).toBe(false);
+  });
+});
+
+describe("changesOthers", () => {
+  const byAi = { allByAi: true };
+  it("is on from the start only when the model sorted them all and the payee is always this", () => {
+    expect(changesOthers(null, "always", byAi)).toBe(true);
+    expect(changesOthers(null, "always", { allByAi: false })).toBe(false);
+    expect(changesOthers(null, "once", byAi)).toBe(false);
+    expect(changesOthers(null, "ask", byAi)).toBe(false);
+  });
+  it("is what the owner ticked, once they did", () => {
+    expect(changesOthers(true, "once", { allByAi: false })).toBe(true);
+    expect(changesOthers(false, "always", byAi)).toBe(false);
   });
 });
 

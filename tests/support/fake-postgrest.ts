@@ -20,16 +20,29 @@ export function createFakePostgrest(userId = "u1") {
     let rows = (tables[table] ??= []);
     let patch: Row | null = null;
     let page: [number, number] = [0, MAX_ROWS - 1];
+    const sorts: { column: string; down: boolean }[] = [];
     let refused: Failure = null;
+    /** A column, or a text inside a JSON column: "staging_meta->>month". */
+    const read = (r: Row, column: string): unknown => {
+      const [name, key] = column.split("->>");
+      return (key ? (r[name!] as Row | null | undefined)?.[key] : r[column]) ?? null;
+    };
     const keep = (test: (value: unknown) => boolean) => (column: string) => {
-      rows = rows.filter((r) => test(r[column] ?? null));
+      rows = rows.filter((r) => test(read(r, column)));
       return query;
     };
     const run = (): { data: Row[]; error: null } | { data: null; error: Failure } => {
       if (failing.has(table)) return { data: null, error: { message: `${table} is down` } };
       if (refused) return { data: null, error: refused };
       if (patch) rows.forEach((r) => Object.assign(r, patch));
-      return { data: rows.slice(page[0], page[1] + 1).map((r) => ({ ...r })), error: null };
+      const sorted = [...rows].sort((a, b) => {
+        for (const { column, down } of sorts) {
+          const [x, y] = [read(a, column), read(b, column)] as [string, string];
+          if (x !== y) return (x < y ? -1 : 1) * (down ? -1 : 1);
+        }
+        return 0;
+      });
+      return { data: sorted.slice(page[0], page[1] + 1).map((r) => ({ ...r })), error: null };
     };
     const one = async () => {
       const { data, error } = run();
@@ -37,7 +50,10 @@ export function createFakePostgrest(userId = "u1") {
     };
     const query = {
       select: () => query,
-      order: () => query,
+      order: (column: string, opts?: { ascending?: boolean }) => {
+        sorts.push({ column, down: opts?.ascending === false });
+        return query;
+      },
       range: (first: number, last: number) => {
         page = [first, Math.min(last, first + MAX_ROWS - 1)];
         return query;

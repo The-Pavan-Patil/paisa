@@ -81,6 +81,7 @@ async function open(user: string, batch: string) {
         remember: mode !== "once",
         mode: mode === "once" ? null : mode,
         sortedBy: s.by,
+        sameAnswer: choice === undefined,
       });
       return [{ id: r.id, payee: readPayee(r.narration).key, meta, ...answer }];
     });

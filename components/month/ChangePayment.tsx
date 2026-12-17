@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import type { HoldingRow } from "@/lib/domain/holdings";
 import { alsoChangeText, correctionResultText, type ModeChoice } from "@/lib/domain/importMessages";
 import { isUnfinished } from "@/lib/domain/importReview";
-import type { CorrectionInput, SavedPayment, SavedType } from "@/lib/domain/savedPayments";
+import { changesOthers, type CorrectionInput, type SavedPayment, type SavedType } from "@/lib/domain/savedPayments";
 import { useAsyncAction } from "@/lib/hooks/use-async-action";
 
 type Others = { ids: string[]; closed: number; allByAi: boolean };
@@ -42,8 +42,7 @@ export function ChangePayment({
 
   const hasMode = payment.mode !== null;
   const mode = pickedMode ?? payment.mode ?? "once";
-  // The others are probably wrong too when the model sorted them, and not when the owner did.
-  const alsoChange = pickedAlso ?? (typeof others === "object" && others.allByAi);
+  const alsoChange = typeof others === "object" && changesOthers(pickedAlso, mode, others);
 
   useEffect(() => {
     if (!hasMode) return;

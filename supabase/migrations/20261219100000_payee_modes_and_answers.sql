@@ -32,6 +32,7 @@ create table public.payee_answers (
 
 alter table public.payee_answers enable row level security;
 create policy "payee_answers_all_own" on public.payee_answers for all using (auth.uid() = user_id);
+grant select, insert, update, delete on public.payee_answers to authenticated, service_role;
 
 -- endregion
 -- region payees in Settings

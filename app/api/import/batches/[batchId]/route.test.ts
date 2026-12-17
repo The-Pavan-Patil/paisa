@@ -72,6 +72,14 @@ describe("GET /api/import/batches/[batchId]", () => {
     ]);
   });
 
+  it("shows all of an upload with more than 1,000 rows, in order", async () => {
+    const many = Array.from({ length: 1_200 }, (_, i) => tx(uuid(10_000 - i), { txn_date: i < 600 ? "2026-12-09" : "2026-12-02" }));
+    fake.tables.imported_transactions = many;
+    const shownIds = (await get()).json.transactions.map((t: { id: string }) => t.id);
+    expect(shownIds).toHaveLength(1_200);
+    expect(shownIds).toEqual([...many].sort((a, b) => (a.txn_date + a.id < b.txn_date + b.id ? -1 : 1)).map((r) => r.id));
+  });
+
   it("returns the owner's own categories and holdings, and the closed months", async () => {
     const { json } = await get();
     expect(json.closedMonths).toEqual(["2026-10"]);
@@ -153,8 +161,8 @@ describe("GET /api/import/batches/[batchId]", () => {
     it("says how each payee is treated, on waiting and saved rows alike", async () => {
       fake.tables.payee_answers = [{ user_id: "u1", payee_key: "CORNER SHOP", kind: "category", category_id: "c0" }];
       fake.tables.imported_transactions = [SHOP, SWIGGY, upi("A FRIEND"), upi("PICKED ONE")].flatMap((narration_raw, i) => [
-        tx(uuid(20 + i), { narration_raw }),
-        tx(uuid(30 + i), { narration_raw, review_status: "imported" }),
+        tx(uuid(20 + 2 * i), { narration_raw }),
+        tx(uuid(21 + 2 * i), { narration_raw, review_status: "imported" }),
       ]);
       const choice = { user_id: "u1", direction: "debit", resolution_type: "expense", category_id: "c1", holding_id: null };
       fake.tables.payee_choices = [{ ...choice, payee_key: "PICKED ONE", mode: "always" }, { ...choice, payee_key: "A FRIEND", mode: null }];
@@ -208,6 +216,22 @@ describe("PATCH /api/import/batches/[batchId]", () => {
       staging_meta: { own_account: false, chosen: true, remember: true, mode: null, sorted_by: null },
       review_status: "pending",
     });
+  });
+
+  it("can store more than 1,000 rows at once", async () => {
+    fake.tables.imported_transactions = Array.from({ length: 1_200 }, (_, i) => tx(uuid(i + 10)));
+    expect((await patch(Array.from({ length: 1_200 }, (_, i) => item({ id: uuid(i + 10) })))).status).toBe(200);
+    expect(row(uuid(1_209))).toMatchObject({ resolved_category_name: "Food" });
+  });
+
+  it("knows a choice that is already remembered, until the owner changes it", async () => {
+    await patch([item()]);
+    const meta = () => row(WAITING).staging_meta as Record<string, unknown>;
+    meta().remembered = true; // the save did this, and the upload was undone
+    await patch([item({ sorted_by: "owner" })]);
+    expect(meta()).toMatchObject({ remembered: true });
+    await patch([item({ sorted_by: "owner", resolved_category: "Travel" })]);
+    expect(meta()).not.toHaveProperty("remembered");
   });
 
   it("stores which rule sorted the row, and keeps it under the owner's choice", async () => {

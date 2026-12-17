@@ -79,6 +79,12 @@ const FROM_PAYEE: ReadonlySet<SortedBy | null> = new Set([null, "payee", "known_
 
 const decidesPayee = (row: ReviewRow) => !row.state.filled && payeeChoice(row).remember;
 
+/** The rows that decide their payee. The last one counts, as in a save: the latest payment with a picked mode. */
+function decidingRows(rows: ReviewRow[]): ReviewRow[] {
+  const deciding = rows.filter(decidesPayee);
+  return [...deciding.filter((r) => r.state.mode === null), ...deciding.filter((r) => r.state.mode !== null)];
+}
+
 function filledFrom(row: ReviewRow): RowState {
   // One broker can stand for many funds, so the owner still confirms each investment.
   const sure = modeOf(row) === "always" && row.state.type !== "investment_debit";
@@ -110,9 +116,8 @@ export function applyChoice(rows: ReviewRow[], id: string, change: Partial<RowSt
   const changed = { ...row, state: next };
   const others = rows.filter((r) => r.id !== id && r.payeeKey === row.payeeKey && r.direction === row.direction);
   const fills = decidesPayee(changed);
-  // "Just this time" is about one row. The rest still follow another row the owner decided, if there is one. The
-  // last one, because a save remembers the latest payment.
-  const source = fills ? changed : others.filter(decidesPayee).at(-1);
+  // "Just this time" is about one row. The rest still follow another row the owner decided, if there is one.
+  const source = fills ? changed : decidingRows(others).at(-1);
   for (const other of others) {
     if (isTouched(other) || !FROM_PAYEE.has(other.sorted.by)) continue;
     if (source && (fills || other.state.filled)) result[other.id] = filledFrom(source);
@@ -139,7 +144,7 @@ export function addEdit(
 /** The edits of an upload as it opens. A refused save stored the owner's choices, but not what they filled in. */
 export function fillAgain(rows: ReviewRow[]): Record<string, RowState> {
   let edits: Record<string, RowState> = {};
-  for (const { id, state } of rows.filter(decidesPayee)) {
+  for (const { id, state } of decidingRows(rows)) {
     const current = rows.map((r) => ({ ...r, state: edits[r.id] ?? r.state }));
     edits = addEdit(edits, current, id, { mode: state.mode });
   }

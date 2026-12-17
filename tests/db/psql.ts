@@ -29,6 +29,11 @@ export function runSql(socketDir: string, database: string, sql: string): Promis
   });
 }
 
+/** From this day Supabase gives nobody access to a new table, so each migration has to grant it. */
+const NO_DEFAULT_GRANTS = "20261030";
+const REVOKE_DEFAULT_GRANTS =
+  "alter default privileges in schema public revoke all on tables from anon, authenticated, service_role;";
+
 /** Applies migrations in filename order: the stub and every one, or only those `from` or `before` a name. */
 export async function applyMigrations(
   socketDir: string,
@@ -43,7 +48,8 @@ export async function applyMigrations(
   );
   for (const file of files.sort()) {
     try {
-      await runSql(socketDir, database, readFileSync(path.join(MIGRATIONS, file), "utf8"));
+      const sql = readFileSync(path.join(MIGRATIONS, file), "utf8");
+      await runSql(socketDir, database, file < NO_DEFAULT_GRANTS ? sql : `${REVOKE_DEFAULT_GRANTS}\n${sql}`);
     } catch (e) {
       throw new Error(`Migration ${file} does not apply: ${e instanceof Error ? e.message : String(e)}`);
     }

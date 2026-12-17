@@ -19,32 +19,38 @@ const COLUMNS =
 /** Ids travel in the address of a request, which has a limit. */
 const IDS_PER_REQUEST = 100;
 
-/** Saved and left out money out, oldest first, optionally only within these dates. */
+/** Saved and left out money out. */
+const savedRows = (supabase: DbClient, userId: string) =>
+  supabase
+    .from("imported_transactions")
+    .select(COLUMNS)
+    .eq("user_id", userId)
+    .eq("direction", "debit")
+    .in("review_status", ["imported", "skipped"]);
+
+/** All of it that `where` keeps, oldest first. */
 function loadRows(
   supabase: DbClient,
   userId: string,
-  dates?: { from: string; toExclusive: string },
+  where: (query: ReturnType<typeof savedRows>) => ReturnType<typeof savedRows> = (query) => query,
 ): Promise<SavedRow[]> {
-  return allRows((first, last) => {
-    let query = supabase
-      .from("imported_transactions")
-      .select(COLUMNS)
-      .eq("user_id", userId)
-      .eq("direction", "debit")
-      .in("review_status", ["imported", "skipped"]);
-    if (dates) query = query.gte("txn_date", dates.from).lt("txn_date", dates.toExclusive);
-    return query.order("txn_date", { ascending: true }).order("id", { ascending: true }).range(first, last);
-  });
+  return allRows((first, last) =>
+    where(savedRows(supabase, userId))
+      .order("txn_date", { ascending: true })
+      .order("id", { ascending: true })
+      .range(first, last),
+  );
 }
+
+const groups = (ids: string[]) =>
+  Array.from({ length: Math.ceil(ids.length / IDS_PER_REQUEST) }, (_, i) =>
+    ids.slice(i * IDS_PER_REQUEST, (i + 1) * IDS_PER_REQUEST),
+  );
 
 /** The ledger entries these rows are linked to, by entry id. */
 async function loadEntries(supabase: DbClient, userId: string, rows: SavedRow[]): Promise<Map<string, LinkedEntry>> {
   const idsIn = (table: string) =>
     rows.flatMap((r) => (r.linked_table === table && r.linked_row_id ? [r.linked_row_id] : []));
-  const groups = (ids: string[]) =>
-    Array.from({ length: Math.ceil(ids.length / IDS_PER_REQUEST) }, (_, i) =>
-      ids.slice(i * IDS_PER_REQUEST, (i + 1) * IDS_PER_REQUEST),
-    );
 
   const results = await Promise.all([
     ...groups(idsIn("expense_entries")).map((ids) =>
@@ -92,17 +98,43 @@ async function toPayments(
   return rows.map((r) => toSavedPayment(r, (r.linked_row_id && entries.get(r.linked_row_id)) || null, modeOf));
 }
 
+/** The rows whose entry counts in this month, whatever their date. */
+async function loadRowsCountedIn(supabase: DbClient, userId: string, month: string): Promise<SavedRow[]> {
+  const entryIds = await Promise.all(
+    (["expense_entries", "investment_entries"] as const).map((table) =>
+      allRows((first, last) =>
+        supabase
+          .from(table)
+          .select("id")
+          .eq("user_id", userId)
+          .eq("month", toPgMonthDate(month))
+          .order("id", { ascending: true })
+          .range(first, last),
+      ),
+    ),
+  );
+  const rows = await Promise.all(
+    groups(entryIds.flat().map((e) => e.id)).map((ids) =>
+      loadRows(supabase, userId, (query) => query.in("linked_row_id", ids)),
+    ),
+  );
+  return rows.flat();
+}
+
 /** The statement payments that count in this month ("YYYY-MM"), and those left out of it, oldest first. */
 export async function loadMonthPayments(supabase: DbClient, userId: string, month: string): Promise<SavedPayment[]> {
-  // An entry from an old upload can be in the month before or after its date.
-  const [rows, modeOf] = await Promise.all([
-    loadRows(supabase, userId, {
-      from: toPgMonthDate(addMonths(month, -1)),
-      toExclusive: toPgMonthDate(addMonths(month, 2)),
-    }),
+  // An entry from an old upload can be in any month, so the dates alone do not find it.
+  const [counted, dated, leftOut, modeOf] = await Promise.all([
+    loadRowsCountedIn(supabase, userId, month),
+    loadRows(supabase, userId, (query) =>
+      query.gte("txn_date", toPgMonthDate(month)).lt("txn_date", toPgMonthDate(addMonths(month, 1))),
+    ),
+    loadRows(supabase, userId, (query) => query.eq("staging_meta->>month", month)),
     loadModeOf(supabase, userId),
   ]);
-  return (await toPayments(supabase, userId, rows, modeOf)).filter((p) => p.month === month);
+  const rows = [...new Map([...counted, ...dated, ...leftOut].map((r) => [r.id, r])).values()];
+  const payments = (await toPayments(supabase, userId, rows, modeOf)).filter((p) => p.month === month);
+  return payments.sort((a, b) => (a.date + a.id < b.date + b.id ? -1 : 1));
 }
 
 export async function loadSavedPayment(supabase: DbClient, userId: string, id: string): Promise<SavedPayment | null> {
@@ -119,9 +151,9 @@ export async function loadSavedPayment(supabase: DbClient, userId: string, id: s
 }
 
 /**
- * The owner's other payments to the same payee that were sorted the same way. Older rows have no payee
- * stored, so it is always read from the bank's text. `closed` counts those in closed months, and `allByAi`
- * says whether the model sorted every one in `ids`.
+ * The owner's other payments to the same payee that were sorted the same way, without those that a reversal or a
+ * SIP sorted. Older rows have no payee stored, so it is always read from the bank's text. `closed` counts those
+ * in closed months, and `allByAi` says whether the model sorted every one in `ids`.
  */
 export async function loadSameWay(
   supabase: DbClient,
@@ -133,8 +165,8 @@ export async function loadSameWay(
   const [rows, closedMonths] = await Promise.all([loadRows(supabase, userId), loadClosedMonths(supabase, userId)]);
   const samePayee = rows.filter((r) => r.id !== payment.id && payeeKeyOf(r) === payment.payeeKey);
   // They have one payee, so its mode is known already.
-  const same = (await toPayments(supabase, userId, samePayee, () => payment.mode)).filter((p) =>
-    sortedTheSameWay(p, payment),
+  const same = (await toPayments(supabase, userId, samePayee, () => payment.mode)).filter(
+    (p) => p.mode !== null && sortedTheSameWay(p, payment),
   );
   const open = same.filter((p) => !closedMonths.includes(p.month));
   return {

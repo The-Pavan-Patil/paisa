@@ -3,7 +3,7 @@ import { isSortedByAi, mergeChoice, stagingChoice, stagingOwnAccount, stagingSal
 
 describe("mergeChoice", () => {
   it("adds the choice, and keeps what the upload stored", () => {
-    expect(mergeChoice({ own_account: true }, { chosen: true, remember: true, mode: "ask", sortedBy: null })).toEqual({
+    expect(mergeChoice({ own_account: true }, { chosen: true, remember: true, mode: "ask", sortedBy: null, sameAnswer: false })).toEqual({
       own_account: true,
       chosen: true,
       remember: true,
@@ -13,15 +13,15 @@ describe("mergeChoice", () => {
   });
 
   it("keeps a mode only with a payee to remember", () => {
-    expect(mergeChoice({ mode: "ask" }, { chosen: true, remember: false, mode: "always", sortedBy: null })).toMatchObject({ mode: null });
-    expect(mergeChoice({ mode: "ask" }, { chosen: false, remember: true, mode: "always", sortedBy: null })).toMatchObject({ mode: null });
-    expect(mergeChoice({ mode: "ask" }, { chosen: true, remember: true, mode: null, sortedBy: null })).toMatchObject({ mode: null });
+    expect(mergeChoice({ mode: "ask" }, { chosen: true, remember: false, mode: "always", sortedBy: null, sameAnswer: false })).toMatchObject({ mode: null });
+    expect(mergeChoice({ mode: "ask" }, { chosen: false, remember: true, mode: "always", sortedBy: null, sameAnswer: false })).toMatchObject({ mode: null });
+    expect(mergeChoice({ mode: "ask" }, { chosen: true, remember: true, mode: null, sortedBy: null, sameAnswer: false })).toMatchObject({ mode: null });
   });
 
   it("remembers only what the owner chose", () => {
-    expect(mergeChoice({}, { chosen: false, remember: true, mode: null, sortedBy: "sip" })).toMatchObject({ remember: false });
+    expect(mergeChoice({}, { chosen: false, remember: true, mode: null, sortedBy: "sip", sameAnswer: false })).toMatchObject({ remember: false });
     const before = { chosen: true, remember: true };
-    expect(mergeChoice(before, { chosen: false, remember: false, mode: null, sortedBy: "sip" })).toEqual({
+    expect(mergeChoice(before, { chosen: false, remember: false, mode: null, sortedBy: "sip", sameAnswer: false })).toEqual({
       chosen: false,
       remember: false,
       mode: null,
@@ -31,17 +31,35 @@ describe("mergeChoice", () => {
 
   it("keeps the rule under the owner's choice", () => {
     const stored = { sorted_by: "reversal" };
-    const owner = { chosen: true, remember: false, mode: null, sortedBy: "owner" as const };
+    const owner = { chosen: true, remember: false, mode: null, sortedBy: "owner" as const, sameAnswer: false };
     expect(mergeChoice(stored, owner)).toMatchObject({ sorted_by: "reversal" });
     expect(mergeChoice({}, owner)).toEqual({ chosen: true, remember: false, mode: null });
-    expect(mergeChoice(stored, { chosen: false, remember: false, mode: null, sortedBy: "sip" })).toMatchObject({ sorted_by: "sip" });
+    expect(mergeChoice(stored, { chosen: false, remember: false, mode: null, sortedBy: "sip", sameAnswer: false })).toMatchObject({ sorted_by: "sip" });
   });
 
   it("drops the fund name of older uploads, and starts again from anything that is not an object", () => {
     const choice = { chosen: true, remember: false, mode: null };
-    const change = { ...choice, sortedBy: "owner" as const };
+    const change = { ...choice, sortedBy: "owner" as const, sameAnswer: false };
     expect(mergeChoice({ requires_fund_name: true, fund_name: "Example" }, change)).toEqual(choice);
     for (const broken of [null, "text", [1]]) expect(mergeChoice(broken, change)).toEqual(choice);
+  });
+});
+
+describe("a choice that a save already remembered", () => {
+  const stored = { own_account: false, sorted_by: "ai", chosen: true, remember: true, remembered: true, mode: "ask" };
+  const again = { chosen: true, remember: true, mode: "ask" as const, sortedBy: "owner" as const, sameAnswer: true };
+
+  it("is not new when the owner saves it again as it was", () => {
+    expect(mergeChoice(stored, again)).toEqual(stored);
+  });
+
+  it.each([
+    ["the answer", { sameAnswer: false }],
+    ["how long it holds", { mode: "always" as const }],
+    ["whether it holds", { remember: false }],
+    ["whether they chose it", { chosen: false }],
+  ])("is new when the owner changed %s", (_name, change) => {
+    expect(mergeChoice(stored, { ...again, ...change })).not.toHaveProperty("remembered");
   });
 });
 
@@ -78,7 +96,7 @@ describe("what the upload and the owner stored", () => {
 
   it("has how long the choice holds, as the owner picked it", () => {
     const stored = (remember: boolean, mode: "always" | "ask" | null) =>
-      stagingChoice(mergeChoice({}, { chosen: true, remember, mode, sortedBy: "ai" }));
+      stagingChoice(mergeChoice({}, { chosen: true, remember, mode, sortedBy: "ai", sameAnswer: false }));
     expect(stored(true, "always")).toEqual({ chosen: true, mode: "always" });
     expect(stored(true, "ask")).toEqual({ chosen: true, mode: "ask" });
     expect(stored(true, null)).toEqual({ chosen: true, mode: null });

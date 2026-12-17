@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { isSortedByAi, stagingSortedBy } from "@/lib/domain/stagingMeta";
+import type { ModeChoice } from "@/lib/domain/importMessages";
+import { isSortedByAi, stagingMonth, stagingSortedBy } from "@/lib/domain/stagingMeta";
 import { readPayee } from "@/lib/sorting/payee";
 import { beatsPayee } from "@/lib/sorting/sortRows";
 import type { Database, PayeeMode } from "@/types/database";
@@ -69,7 +70,7 @@ export function toSavedPayment(
   return {
     id: row.id,
     date: row.txn_date,
-    month: (entry?.month ?? row.txn_date).slice(0, 7),
+    month: entry?.month.slice(0, 7) ?? stagingMonth(row.staging_meta) ?? row.txn_date.slice(0, 7),
     name: row.normalized_merchant ?? row.description_raw ?? "Payment without a name",
     amountPaise: row.amount_paise,
     type,
@@ -89,6 +90,14 @@ export function sortedTheSameWay(a: SavedPayment, b: SavedPayment): boolean {
     a.categoryId === b.categoryId &&
     a.holdingId === b.holdingId
   );
+}
+
+/**
+ * Whether a correction changes the payee's other payments too. Those the model sorted are probably wrong as
+ * well, but only when the payee is always this: "Just this time" is about one payment.
+ */
+export function changesOthers(picked: boolean | null, mode: ModeChoice, others: { allByAi: boolean }): boolean {
+  return picked ?? (mode === "always" && others.allByAi);
 }
 
 export const correctionSchema = z.object({

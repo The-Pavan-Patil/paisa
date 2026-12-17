@@ -43,6 +43,18 @@ const after = (rows: ReviewRow[], ...changes: [string, Partial<RowState>][]): Re
 };
 const asFood: Partial<RowState> = { type: "expense", category: "Food" };
 
+describe("a payee with two decided rows", () => {
+  const decided = (id: string, category: string, mode: RowState["mode"]) =>
+    row(id, PENDING, { mode: "ask", state: { ...row(id).state, type: "expense", category, mode, checked: true, chosen: true } });
+  const rows = [decided("a", "Food", "always"), decided("b", "Travel", null), row("c", PENDING, { mode: "ask" }), row("d", PENDING, { mode: "ask" })];
+
+  it("fills in the rest from the one with a picked mode, as a save remembers that one", () => {
+    const states = after(rows, ["c", { type: "expense", category: "Rent" }], ["c", { mode: "once" }]);
+    expect(states.d).toMatchObject({ category: "Food", filled: true });
+    expect(fillAgain(rows).d).toMatchObject({ category: "Food", filled: true });
+  });
+});
+
 describe("a row in Needs you", () => {
   it("starts unticked, and one in another group starts ticked", () => {
     expect(row("a").state).toEqual({

@@ -329,6 +329,6 @@ describe("remembered payees", () => {
     expect(await choices(user)).toHaveLength(1);
     expect(
       await db.select(user, "select resolution_type, resolved_category_name, staging_meta from public.imported_transactions"),
-    ).toEqual([{ resolution_type: "expense", resolved_category_name: "Food", staging_meta: REMEMBER }]);
+    ).toEqual([{ resolution_type: "expense", resolved_category_name: "Food", staging_meta: { ...REMEMBER, remembered: true } }]);
   });
 });

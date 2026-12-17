@@ -39,7 +39,27 @@ describe("loadMonthPayments", () => {
     add("credit", { direction: "credit" });
     add("theirs", { user_id: "u2" }, { user_id: "u2" });
     add("other-month", { txn_date: "2026-11-30" }, { month: "2026-11-01" });
-    expect((await loadMonthPayments(client, "u1", "2026-12")).map((p) => p.id)).toEqual(["saved", "out"]);
+    expect((await loadMonthPayments(client, "u1", "2026-12")).map((p) => p.id)).toEqual(["out", "saved"]);
+  });
+
+  it("finds a payment however far its date is from the month it counts in", async () => {
+    add("a", { txn_date: "2026-06-10" }, { month: "2026-04-01" });
+    const investment = { linked_table: "investment_entries", linked_row_id: "i1", txn_date: "2026-08-10" };
+    fake.tables.imported_transactions!.push(row("b", investment));
+    fake.tables.investment_entries!.push({ id: "i1", user_id: "u1", month: "2026-04-01", holding_id: "h1" });
+    expect(await loadMonthPayments(client, "u1", "2026-04")).toMatchObject([{ id: "a" }, { id: "b", holdingId: "h1" }]);
+    for (const month of ["2026-05", "2026-06", "2026-08"]) expect(await loadMonthPayments(client, "u1", month)).toEqual([]);
+  });
+
+  it("keeps a payment the owner left out in the month it counted in", async () => {
+    add("a", { ...leftOut, txn_date: "2026-12-01", staging_meta: { month: "2026-10" } });
+    expect(await loadMonthPayments(client, "u1", "2026-10")).toMatchObject([{ id: "a", month: "2026-10", type: "own_transfer" }]);
+    expect(await loadMonthPayments(client, "u1", "2026-12")).toEqual([]);
+  });
+
+  it("finds all of more than 1,000 payments in a month", async () => {
+    for (let i = 0; i < 1_100; i++) add(`p${i}`);
+    expect(await loadMonthPayments(client, "u1", "2026-12")).toHaveLength(1_100);
   });
 
   it("says how each payee is treated now, with the owner's pick first", async () => {
@@ -143,6 +163,14 @@ describe("loadSameWay", () => {
     expect(await load("a")).toEqual({ ids: ["b", "c"], closed: 1, allByAi: true });
     add("e");
     expect(await load("a")).toMatchObject({ ids: ["b", "c", "e"], allByAi: false });
+  });
+
+  it("leaves out one that a reversal or a SIP sorted, because its payee does not decide it", async () => {
+    add("a", leftOut);
+    add("b", leftOut);
+    add("reversed", { ...leftOut, staging_meta: { sorted_by: "reversal" } });
+    expect((await load("a")).ids).toEqual(["b"]);
+    expect((await load("reversed")).ids).toEqual([]);
   });
 
   it("finds nothing for a payment without a payee", async () => {

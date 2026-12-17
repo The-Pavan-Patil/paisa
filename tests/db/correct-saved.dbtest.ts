@@ -170,6 +170,20 @@ describe("correct_saved_payments", () => {
     expect(await correct(user, id, { type: "ignore" })).toEqual({ status: "month_closed", months: ["2026-11"] });
   });
 
+  it("keeps that month for a payment that is left out and put back", async () => {
+    await db.admin(`update public.expense_entries set month = '2026-10-01' where user_id = '${user}'`);
+    await correct(user, id, { type: "ignore" });
+    await correct(user, id, { type: "own_transfer" });
+    expect(await rowOf(user, id)).toMatchObject({ staging_meta: { month: "2026-10" } });
+    await close(user, "2026-10");
+    expect(await correct(user, id, { type: "expense", category: travel })).toEqual({ status: "month_closed", months: ["2026-10"] });
+    await db.exec(user, "delete from public.month_locks");
+    await close(user, "2026-12"); // the month of its date
+    expect(await correct(user, id, { type: "expense", category: travel })).toEqual(ok(1));
+    expect((await ledger(db, user)).expenses).toMatchObject([{ month: "2026-10" }]);
+    expect((await rowOf(user, id)).staging_meta).not.toHaveProperty("month");
+  });
+
   it("refuses a payment in a closed month, and changes nothing", async () => {
     await close(user, "2026-12");
     const before = [await ledger(db, user), await rowOf(user, id)];
@@ -273,12 +287,13 @@ describe("correct_saved_payments", () => {
       expect(await choices(user)).toEqual([]);
     });
 
-    it("is repeated when the upload is undone and saved again", async () => {
+    it("is not repeated when the upload is undone and saved again after the owner removed the payee", async () => {
       await correct(user, id, { type: "expense", category: travel, remember: true });
       await undo(user, batch);
-      await db.exec(user, "delete from public.payee_choices");
+      await db.select(user, `select public.forget_payee('debit', '${KEY}') as r`);
       await save(db, user, batch);
-      expect(await choices(user)).toEqual([{ ...saved, type: "expense", category: "Travel" }]);
+      expect(await entries(user)).toMatchObject([{ category: "Travel" }]);
+      expect(await choices(user)).toEqual([]);
     });
   });
 

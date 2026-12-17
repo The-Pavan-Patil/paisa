@@ -41,7 +41,8 @@ log entry.
 - **`lib/ai/outgoing.ts` is the only place that builds what leaves the app.** It keeps what it recognises as safe
   and drops the rest. Never send a UPI ID, a number, the sender's note, the exact amount or date, or the owner's name.
 - Every destructive action writes an `audit_events` row.
-- Every user-owned table has RLS — do not bypass with client-side filtering.
+- Every user-owned table has RLS — do not bypass with client-side filtering. A new table also needs its own `grant`:
+  since 30 October 2026 Supabase gives nobody access to one.
 - No `any` in TypeScript without an inline `// reason: ...` comment.
 - No secrets in client components.
 

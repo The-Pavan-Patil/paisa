@@ -9,6 +9,7 @@ import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { reviewGroup } from "@/lib/domain/importReview";
 import { mergeChoice, stagingSortedBy } from "@/lib/domain/stagingMeta";
 import { aiReady } from "@/lib/integrations/openrouter";
+import { allRows } from "@/lib/queries/all-rows";
 import { loadHoldingRows } from "@/lib/queries/holdings";
 import { bankText, loadCategories, loadOwnNames, toSortable, unansweredPayees } from "@/lib/queries/importRows";
 import { loadSortContext } from "@/lib/queries/sortContext";
@@ -16,7 +17,18 @@ import { readPayee } from "@/lib/sorting/payee";
 import { payeeMode } from "@/lib/sorting/payeeMode";
 import { beatsPayee, SORTED_BY, sortRows } from "@/lib/sorting/sortRows";
 
-type ImportedTxnUpdate = Database["public"]["Tables"]["imported_transactions"]["Update"];
+type ImportedTxns = Database["public"]["Tables"]["imported_transactions"];
+type ImportedTxnUpdate = ImportedTxns["Update"];
+type WaitingRow = Pick<
+  ImportedTxns["Row"],
+  | "id"
+  | "staging_meta"
+  | "narration_raw"
+  | "description_raw"
+  | "resolution_type"
+  | "resolved_category_name"
+  | "holding_id"
+>;
 
 const idSchema = z.string().uuid();
 
@@ -79,14 +91,16 @@ export async function GET(_req: Request, ctx: { params: Promise<{ batchId: strin
   }
 
   try {
-    const { data, error } = await supabase
-      .from("imported_transactions")
-      .select("*")
-      .eq("batch_id", parsed.data)
-      .eq("user_id", user.id)
-      .order("txn_date", { ascending: true });
-    if (error) throw new Error(error.message);
-    const rows = data ?? [];
+    const rows = await allRows((first, last) =>
+      supabase
+        .from("imported_transactions")
+        .select("*")
+        .eq("batch_id", parsed.data)
+        .eq("user_id", user.id)
+        .order("txn_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(first, last),
+    );
     const waiting = rows.filter((r) => r.review_status === "pending").map(toSortable);
 
     const [categories, holdings, closedMonths, ownNames, context] = await Promise.all([
@@ -163,17 +177,23 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
 
   // Only waiting rows can change. Checked for the whole request first, so it is all or nothing.
   const ids = parsed.data.map((item) => item.id);
-  const { data: rows, error: rowsErr } = await supabase
-    .from("imported_transactions")
-    .select("id, staging_meta, narration_raw, description_raw")
-    .eq("batch_id", parsedId.data)
-    .eq("user_id", user.id)
-    .eq("review_status", "pending")
-    .in("id", ids);
-  if (rowsErr) {
-    return lookupFailed(new Error(rowsErr.message));
+  let rowById: Map<string, WaitingRow>;
+  try {
+    // Not looked up by id: an upload can have more rows than fit in the address of a request.
+    const rows = await allRows((first, last) =>
+      supabase
+        .from("imported_transactions")
+        .select("id, staging_meta, narration_raw, description_raw, resolution_type, resolved_category_name, holding_id")
+        .eq("batch_id", parsedId.data)
+        .eq("user_id", user.id)
+        .eq("review_status", "pending")
+        .order("id", { ascending: true })
+        .range(first, last),
+    );
+    rowById = new Map(rows.map((r) => [r.id, r]));
+  } catch (e) {
+    return lookupFailed(e);
   }
-  const rowById = new Map((rows ?? []).map((r) => [r.id, r]));
   const notEditable = (missing: string[]) =>
     apiError("Some rows can no longer be changed. Reload and try again.", 409, {
       code: "row_not_editable",
@@ -212,6 +232,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
         details: { ids: [item.id] },
       });
     }
+    const sameAnswer =
+      row.resolution_type === item.resolved_type &&
+      (row.resolved_category_name ?? null) === (category?.name ?? null) &&
+      (row.holding_id ?? null) === holdingId;
     patches.push({
       id: item.id,
       patch: {
@@ -224,6 +248,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
           remember: item.remember && item.resolved_type !== "salary_credit",
           mode: item.mode,
           sortedBy: item.sorted_by,
+          sameAnswer,
         }),
       },
     });

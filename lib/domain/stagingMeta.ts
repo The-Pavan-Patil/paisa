@@ -5,7 +5,8 @@ import type { Json, PayeeMode } from "@/types/database";
 /**
  * `imported_transactions.staging_meta`: what the upload knew about a row (`own_account`), the rule that sorted
  * it (`sorted_by`) and what the owner decided in the review (`chosen`, `remember`, `mode`). The save function
- * reads `remember` and `mode`, and writes what became of a salary row (`salary_outcome`).
+ * reads `remember` and `mode`, and writes that it did remember the choice (`remembered`) and what became of a
+ * salary row (`salary_outcome`). A correction writes the month a payment it leaves out counted in (`month`).
  */
 function asRecord(meta: unknown): Record<string, unknown> {
   return meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>) : {};
@@ -38,6 +39,12 @@ export function isSortedByAi(meta: unknown): boolean {
   return stagingSortedBy(meta) === "ai" && !stagingChoice(meta).chosen;
 }
 
+/** The month ("YYYY-MM") a left out payment counted in. For an old upload this can be another than its date's. */
+export function stagingMonth(meta: unknown): string | null {
+  const value = asRecord(meta).month;
+  return typeof value === "string" ? value : null;
+}
+
 /** What the save made of a salary row. Null for one saved before this was stored. */
 export function stagingSalaryOutcome(meta: unknown): string | null {
   const value = asRecord(meta).salary_outcome;
@@ -47,15 +54,20 @@ export function stagingSalaryOutcome(meta: unknown): string | null {
 /**
  * Only a row the owner decided is remembered. The rule under the owner's choice stays: a reversal they
  * changed is still a reversal. Fund names of older uploads go: a holding replaced them.
+ *
+ * A choice that is saved again as it was, after an undo, stays `remembered`. It is not news about the payee, and
+ * the owner may have decided something else since. `sameAnswer` says that the type, category and holding are as before.
  */
 export function mergeChoice(
   existing: unknown,
-  c: { chosen: boolean; remember: boolean; mode: PayeeMode | null; sortedBy: SortedBy | null },
+  c: { chosen: boolean; remember: boolean; mode: PayeeMode | null; sortedBy: SortedBy | null; sameAnswer: boolean },
 ): Json {
   const rest = { ...asRecord(existing) };
   delete rest.fund_name;
   delete rest.requires_fund_name;
   if (c.sortedBy !== "owner") rest.sorted_by = c.sortedBy;
   const remember = c.chosen && c.remember;
-  return { ...rest, chosen: c.chosen, remember, mode: remember ? c.mode : null } as Json;
+  const mode = remember ? c.mode : null;
+  if (!c.sameAnswer || !remember || rest.remember !== true || (rest.mode ?? null) !== mode) delete rest.remembered;
+  return { ...rest, chosen: c.chosen, remember, mode } as Json;
 }

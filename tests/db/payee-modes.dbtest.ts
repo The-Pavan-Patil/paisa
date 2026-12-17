@@ -96,6 +96,30 @@ describe("the mode of a remembered payee", () => {
     expect(await choices(user)).toMatchObject([{ mode: "always" }]);
   });
 
+  it("comes from the same payment as the category when one save has two", async () => {
+    const { batch_id } = await stage(db, user, [shop("02/12/26", 20), shop("09/12/26", 90), shop("12/12/26", 12)]);
+    const [first, second, third] = await rowIds(db, user, batch_id);
+    const decide = (id: string, category: string, meta: object) =>
+      db.exec(
+        user,
+        `update public.imported_transactions set resolution_type = 'expense', resolved_category_name = '${category}',
+           payee_key = '${KEY}', staging_meta = ${json({ chosen: true, ...meta })} where id = '${id}'`,
+      );
+    await decide(first!, "Food", { remember: true, mode: "always" });
+    await decide(second!, "Travel", { remember: true, mode: null });
+    await decide(third!, "Other", { remember: false, mode: null });
+    await save(db, user, batch_id);
+    expect(await choices(user)).toMatchObject([{ category: "Food", mode: "always" }]);
+  });
+
+  it("stays as the owner set it later when an older upload is undone and saved again", async () => {
+    const batch = await saveShop("02", "Food", { mode: "always" });
+    await saveShop("03", "Travel", { mode: "ask" });
+    await call(user, `undo_statement_import_batch('${batch}')`);
+    expect(await save(db, user, batch)).toMatchObject({ saved: 1 });
+    expect(await choices(user)).toMatchObject([{ category: "Travel", mode: "ask" }]);
+  });
+
   it("can only be one of the two", async () => {
     await expect(addChoice({ mode: "once" })).rejects.toThrow("payee_choices_mode_check");
   });
