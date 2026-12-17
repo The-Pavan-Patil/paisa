@@ -98,7 +98,7 @@ function PayeeRow({ payee, onRemoved }: { payee: Payee; onRemoved: () => void })
       </div>
       <div className="flex items-center gap-2">
         <Select value={mode} onValueChange={(next) => (pending ? undefined : change(next as PayeeMode))}>
-          <SelectTrigger className="h-8 w-36 text-xs" aria-label={`Sort ${name}`}>
+          <SelectTrigger className="h-8 w-40 text-xs" aria-label={`Sort ${name}`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

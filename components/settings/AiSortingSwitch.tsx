@@ -32,7 +32,8 @@ export function AiSortingSwitch({ on, ready }: { on: boolean; ready: boolean }) 
           className="size-4 shrink-0"
           aria-describedby={`${id}-about`}
           checked={shown}
-          disabled={!ready}
+          // Turning it off always works: stored answers sort rows also without a key.
+          disabled={!ready && !shown}
           onChange={(e) => change(e.target.checked)}
         />
         Sort new payees with AI
