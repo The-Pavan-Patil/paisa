@@ -41,6 +41,7 @@ const CONTEXT: SortContext = {
   sips: [],
   savedSips: [],
   choices: [],
+  ai: { on: false, answers: [] },
 };
 
 /** Adds a fund, which is all an investment needs to be saved. */

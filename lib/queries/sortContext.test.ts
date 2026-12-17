@@ -12,9 +12,10 @@ beforeEach(() => {
   const fund = { ...mine, type: "fund", name: "Example Flexi", sip_amount_paise: 500_000, sip_day: 5, sip_payee_key: "K1" };
   const row = { ...mine, review_status: "imported", holding_id: "h1" };
   const paid = { ...mine, review_status: "imported", resolution_type: "salary_credit", holding_id: null, amount_paise: 8_200_000 };
-  const choice = { ...mine, direction: "debit", payee_key: "SHOP", resolution_type: "expense", category_id: "c1", holding_id: null };
+  const choice = { ...mine, direction: "debit", payee_key: "SHOP", resolution_type: "expense", category_id: "c1", holding_id: null, mode: null };
+  const answer = { ...mine, payee_key: "A FRIEND", kind: "category", category_id: "c1" };
   Object.assign(fake.tables, {
-    profiles: [{ id: "u1", employer_name: "Example Employer", default_salary_paise: 8_000_000 }, { id: "u2" }],
+    profiles: [{ id: "u1", employer_name: "Example Employer", default_salary_paise: 8_000_000, ai_sorting: true }, { id: "u2" }],
     monthly_salary: [
       { ...mine, id: "s12", month: "2026-12-01", amount_paise: 8_200_000 },
       { ...mine, month: "2026-09-01", amount_paise: 7_000_000 },
@@ -45,8 +46,13 @@ beforeEach(() => {
     categories: [{ ...mine, id: "c1", name: "Food" }],
     payee_choices: [
       choice,
-      { ...choice, payee_key: "BROKER", resolution_type: "investment_debit", category_id: null, holding_id: "h1" },
+      { ...choice, payee_key: "BROKER", resolution_type: "investment_debit", category_id: null, holding_id: "h1", mode: "ask" },
       { ...choice, user_id: "u2" },
+    ],
+    payee_answers: [
+      answer,
+      { ...answer, payee_key: "UNCLEAR", kind: "cannot_tell", category_id: null },
+      { ...answer, user_id: "u2" },
     ],
   });
 });
@@ -69,10 +75,33 @@ describe("loadSortContext", () => {
         { holdingId: "h1", date: "2027-01-31" },
       ],
       choices: [
-        { direction: "debit", payeeKey: "SHOP", type: "expense", category: "Food", holdingId: null },
-        { direction: "debit", payeeKey: "BROKER", type: "investment_debit", category: null, holdingId: "h1" },
+        { direction: "debit", payeeKey: "SHOP", type: "expense", category: "Food", holdingId: null, mode: null },
+        { direction: "debit", payeeKey: "BROKER", type: "investment_debit", category: null, holdingId: "h1", mode: "ask" },
       ],
+      ai: {
+        on: true,
+        answers: [
+          { payeeKey: "A FRIEND", kind: "category", category: "Food" },
+          { payeeKey: "UNCLEAR", kind: "cannot_tell", category: null },
+        ],
+      },
     });
+  });
+
+  it("uses no stored answer while AI sorting is off", async () => {
+    Object.assign(fake.tables.profiles![0]!, { ai_sorting: false });
+    expect((await load(["2026-12"])).ai).toEqual({ on: false, answers: [] });
+  });
+
+  it("finds payees beyond the first 1,000", async () => {
+    const many = Array.from({ length: 1_100 }, (_, i) => `P${i}`);
+    for (const key of many) {
+      fake.tables.payee_choices!.push({ ...fake.tables.payee_choices![0], payee_key: key });
+      fake.tables.payee_answers!.push({ ...fake.tables.payee_answers![0], payee_key: key });
+    }
+    const context = await load(["2026-12"]);
+    expect(context.choices).toHaveLength(1_102);
+    expect(context.ai.answers).toHaveLength(1_102);
   });
 
   it("covers every month of a longer upload", async () => {
@@ -81,7 +110,7 @@ describe("loadSortContext", () => {
     expect(context.savedSips).toHaveLength(3);
   });
 
-  it.each(["profiles", "monthly_salary", "holdings", "imported_transactions", "categories", "payee_choices"])(
+  it.each(["profiles", "monthly_salary", "holdings", "imported_transactions", "categories", "payee_choices", "payee_answers"])(
     "fails when %s cannot be read, instead of sorting without it",
     async (table) => {
       fake.failing.add(table);

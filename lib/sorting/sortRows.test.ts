@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AiContext, AnswerKind, PayeeMode } from "./payeeMode";
 import type { Sip } from "./sip";
 import { beatsPayee, sortRows, type SortableRow, type SortContext, type Sorted } from "./sortRows";
 
@@ -10,6 +11,7 @@ const NONE: SortContext = {
   sips: [],
   savedSips: [],
   choices: [],
+  ai: { on: false, answers: [] },
 };
 const SET: SortContext = { ...NONE, employerName: "Example Employer", salaryPaiseByMonth: { "2026-12": 8_200_000 } };
 
@@ -35,6 +37,13 @@ const sort = (rows: SortableRow[], ctx: Partial<SortContext> = {}): Sorted[] => 
 
 const SWIGGY = "UPI-SWIGGY LIMITED-SWIGGY@EXAMPLE-EXMP0000001-400005-PAY";
 const MANDATE = "ACH D- T0001-ABC123";
+const FRIEND = "UPI-A FRIEND-F@EXAMPLE-EXMP0000001-400005-X";
+const answer = (kind: AnswerKind, category: string | null = null, payeeKey = "A FRIEND"): AiContext => ({
+  on: true, answers: [{ payeeKey, kind, category }],
+});
+const friend = (mode: PayeeMode | null, over: Partial<SortContext["choices"][number]> = {}): SortContext["choices"][number] => ({
+  direction: "debit", payeeKey: "A FRIEND", type: "expense", category: "Travel", holdingId: null, mode, ...over,
+});
 const PENDING: Sorted = { type: "pending", category: null, holdingId: null, sure: false, reason: null, flag: null, by: null };
 const fund = (over: Partial<Sip> = {}): Sip => ({
   holdingId: "h1", name: "Example Flexi", amountPaise: 500_000, day: 5, payeeKey: null, ...over,
@@ -44,7 +53,7 @@ describe("sortRows", () => {
   it("says which rule sorted a row", () => {
     const by = (rows: SortableRow[], ctx: Partial<SortContext> = {}) => sort(rows, ctx).map((s) => s.by);
     const choices: SortContext["choices"] = [
-      { direction: "debit", payeeKey: "SWIGGY LIMITED", type: "expense", category: "Travel", holdingId: null },
+      { direction: "debit", payeeKey: "SWIGGY LIMITED", type: "expense", category: "Travel", holdingId: null, mode: "always" },
     ];
     const ref = { bankRef: "400006" };
     expect(by([debit(SWIGGY, 500, { chosen: { type: "expense", category: "Food", holdingId: null } })])).toEqual(["owner"]);
@@ -54,12 +63,13 @@ describe("sortRows", () => {
     expect(by([debit(MANDATE, 5000)], { sips: [fund()] })).toEqual(["sip"]);
     expect(by([debit(SWIGGY)], { choices })).toEqual(["payee"]);
     expect(by([debit(SWIGGY)])).toEqual(["known_name"]);
-    expect(by([debit("UPI-A FRIEND-F@EXAMPLE-EXMP0000001-400005-X")])).toEqual([null]);
+    expect(by([debit(FRIEND)], { ai: answer("category", "Food") })).toEqual(["ai"]);
+    expect(by([debit(FRIEND)])).toEqual([null]);
   });
 
   it("trusts some rules more than a remembered payee", () => {
     for (const by of ["own_transfer", "reversal", "salary", "sip"] as const) expect(beatsPayee(by)).toBe(true);
-    for (const by of ["owner", "payee", "known_name", null] as const) expect(beatsPayee(by)).toBe(false);
+    for (const by of ["owner", "payee", "known_name", "ai", null] as const) expect(beatsPayee(by)).toBe(false);
   });
 
   it("leaves out money between the owner's accounts, whatever else it looks like", () => {
@@ -225,7 +235,7 @@ describe("sortRows", () => {
 
   describe("remembered payees", () => {
     const choice = (over: Partial<SortContext["choices"][number]>): SortContext["choices"][number] => ({
-      direction: "debit", payeeKey: "SWIGGY LIMITED", type: "expense", category: "Shopping", holdingId: null, ...over,
+      direction: "debit", payeeKey: "SWIGGY LIMITED", type: "expense", category: "Shopping", holdingId: null, mode: "always", ...over,
     });
 
     it("beat the well-known names", () => {
@@ -257,6 +267,57 @@ describe("sortRows", () => {
 
     it("never match a payee without a key", () => {
       expect(sort([debit("400010")], { choices: [choice({ payeeKey: "" })] })).toEqual([PENDING]);
+    });
+  });
+
+  describe("payees to ask about each time", () => {
+    const last = { ...PENDING, type: "expense", category: "Travel", sure: false, by: "payee", reason: "Last time: Travel" };
+
+    it("are never applied by themselves", () => {
+      expect(sort([debit(FRIEND)], { choices: [friend("ask")], ai: answer("category", "Food") })).toEqual([last]);
+      expect(sort([debit(FRIEND)], { choices: [friend(null)], ai: answer("cannot_tell") })).toEqual([last]);
+    });
+
+    it("show what they were last time, also without a category", () => {
+      const choices = [friend("ask", { type: "investment_debit", category: null, holdingId: "h9" })];
+      expect(sort([debit(FRIEND)], { choices })).toEqual([
+        { ...PENDING, type: "investment_debit", holdingId: "h9", by: "payee", reason: "Last time: Investment" },
+      ]);
+    });
+
+    it("become sure once the model recognises them, unless the owner picked", () => {
+      expect(sort([debit(FRIEND)], { choices: [friend(null)], ai: answer("category", "Food") })[0]).toMatchObject({
+        category: "Travel", by: "payee", sure: true,
+      });
+    });
+  });
+
+  describe("the model's answers", () => {
+    it("apply a category, and nothing else it says", () => {
+      expect(sort([debit(FRIEND)], { ai: answer("category", "Food") })).toEqual([
+        { ...PENDING, type: "expense", category: "Food", sure: true, by: "ai", reason: "Sorted by AI" },
+      ]);
+      for (const kind of ["investment", "own_transfer", "cannot_tell", "removed"] as const) {
+        expect(sort([debit(FRIEND)], { ai: answer(kind) })).toEqual([PENDING]);
+      }
+      expect(sort([credit(FRIEND)], { ai: answer("category", "Food") })).toEqual([PENDING]);
+    });
+
+    it("come after the owner's choice for the payee", () => {
+      const choices = [friend("always")];
+      expect(sort([debit(FRIEND)], { choices, ai: answer("category", "Food") })[0]).toMatchObject({
+        category: "Travel", by: "payee", sure: true,
+      });
+    });
+
+    it("come after own transfers, SIPs and well-known names", () => {
+      const own = debit(FRIEND, 500, { ownAccount: true });
+      expect(sort([own], { ai: answer("category", "Food") })[0]).toMatchObject({ by: "own_transfer" });
+      const sip = { sips: [fund({ payeeKey: "ACH T0001" })], ai: answer("category", "Food", "ACH T0001") };
+      expect(sort([debit(MANDATE, 5000)], sip)[0]).toMatchObject({ by: "sip", holdingId: "h1" });
+      expect(sort([debit(SWIGGY)], { ai: answer("category", "Travel", "SWIGGY LIMITED") })[0]).toMatchObject({
+        by: "known_name", category: "Food",
+      });
     });
   });
 

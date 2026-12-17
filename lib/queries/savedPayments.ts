@@ -8,23 +8,21 @@ import {
   type SavedRow,
 } from "@/lib/domain/savedPayments";
 import { addMonths, toPgMonthDate } from "@/lib/month";
+import { allRows } from "@/lib/queries/all-rows";
 import type { DbClient } from "@/types/supabase";
 
 const COLUMNS =
   "id, txn_date, amount_paise, normalized_merchant, description_raw, narration_raw, resolution_type, linked_table, linked_row_id, staging_meta";
-/** Supabase answers with at most this many rows at a time. */
-const PAGE = 1_000;
 /** Ids travel in the address of a request, which has a limit. */
 const IDS_PER_REQUEST = 100;
 
 /** Saved and left out money out, oldest first, optionally only within these dates. */
-async function loadRows(
+function loadRows(
   supabase: DbClient,
   userId: string,
   dates?: { from: string; toExclusive: string },
 ): Promise<SavedRow[]> {
-  const rows: SavedRow[] = [];
-  for (let first = 0; ; first += PAGE) {
+  return allRows((first, last) => {
     let query = supabase
       .from("imported_transactions")
       .select(COLUMNS)
@@ -32,14 +30,8 @@ async function loadRows(
       .eq("direction", "debit")
       .in("review_status", ["imported", "skipped"]);
     if (dates) query = query.gte("txn_date", dates.from).lt("txn_date", dates.toExclusive);
-    const { data, error } = await query
-      .order("txn_date", { ascending: true })
-      .order("id", { ascending: true })
-      .range(first, first + PAGE - 1);
-    if (error) throw new Error(error.message);
-    rows.push(...(data ?? []));
-    if ((data ?? []).length < PAGE) return rows;
-  }
+    return query.order("txn_date", { ascending: true }).order("id", { ascending: true }).range(first, last);
+  });
 }
 
 /** The ledger entries these rows are linked to, by entry id. */

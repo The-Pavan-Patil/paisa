@@ -1,5 +1,6 @@
 import { stagingSalaryOutcome } from "@/lib/domain/stagingMeta";
 import { addMonths, toPgMonthDate } from "@/lib/month";
+import { allRows } from "@/lib/queries/all-rows";
 import type { SortContext } from "@/lib/sorting/sortRows";
 import type { DbClient } from "@/types/supabase";
 
@@ -16,7 +17,7 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
   const last = ordered[ordered.length - 1];
 
   const [profile, salaries, holdings, choices, categories, saved, savedSalaries] = await Promise.all([
-    supabase.from("profiles").select("employer_name, default_salary_paise").eq("id", userId).maybeSingle(),
+    supabase.from("profiles").select("employer_name, default_salary_paise, ai_sorting").eq("id", userId).maybeSingle(),
     supabase
       .from("monthly_salary")
       .select("id, month, amount_paise")
@@ -27,10 +28,14 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
       .select("id, name, sip_amount_paise, sip_day, sip_payee_key")
       .eq("user_id", userId)
       .not("sip_day", "is", null),
-    supabase
-      .from("payee_choices")
-      .select("direction, payee_key, resolution_type, category_id, holding_id")
-      .eq("user_id", userId),
+    allRows((first, last) =>
+      supabase
+        .from("payee_choices")
+        .select("direction, payee_key, resolution_type, category_id, holding_id, mode")
+        .eq("user_id", userId)
+        .order("id", { ascending: true })
+        .range(first, last),
+    ),
     supabase.from("categories").select("id, name").eq("user_id", userId),
     // A payment can belong to a SIP date in the month before or after its own.
     first && last
@@ -59,11 +64,23 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
     profile.error ??
     salaries.error ??
     holdings.error ??
-    choices.error ??
     categories.error ??
     saved.error ??
     savedSalaries.error;
   if (error) throw new Error(error.message);
+
+  // While AI sorting is off, stored answers sort nothing.
+  const aiOn = profile.data?.ai_sorting ?? false;
+  const answers = aiOn
+    ? await allRows((first, last) =>
+        supabase
+          .from("payee_answers")
+          .select("payee_key, kind, category_id")
+          .eq("user_id", userId)
+          .order("id", { ascending: true })
+          .range(first, last),
+      )
+    : [];
 
   const categoryNames = new Map((categories.data ?? []).map((c) => [c.id, c.name]));
   const salaryMonths = new Map((salaries.data ?? []).map((s) => [s.id, s.month.slice(0, 7)]));
@@ -84,12 +101,21 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
         : [{ holdingId: h.id, name: h.name, amountPaise: h.sip_amount_paise, day: h.sip_day, payeeKey: h.sip_payee_key }],
     ),
     savedSips: (saved.data ?? []).flatMap((r) => (r.holding_id ? [{ holdingId: r.holding_id, date: r.txn_date }] : [])),
-    choices: (choices.data ?? []).map((c) => ({
+    choices: choices.map((c) => ({
       direction: c.direction,
       payeeKey: c.payee_key,
       type: c.resolution_type,
       category: (c.category_id && categoryNames.get(c.category_id)) || null,
       holdingId: c.holding_id,
+      mode: c.mode,
     })),
+    ai: {
+      on: aiOn,
+      answers: answers.map((a) => ({
+        payeeKey: a.payee_key,
+        kind: a.kind,
+        category: (a.category_id && categoryNames.get(a.category_id)) || null,
+      })),
+    },
   };
 }

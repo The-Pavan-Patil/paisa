@@ -1,7 +1,9 @@
+import { ROW_TYPE_LABELS } from "@/lib/domain/importMessages";
 import { formatPaise } from "@/lib/money";
 import { formatDay, formatMonthLabel } from "@/lib/month";
 import type { ImportResolutionType } from "@/types/database";
 import { normalizeText, readPayee } from "./payee";
+import { payeeMode, type AiContext, type PayeeMode } from "./payeeMode";
 import { matchSips, type Sip, type SipMatch } from "./sip";
 import { wellKnown } from "./wellKnown";
 
@@ -32,10 +34,13 @@ export type SortContext = {
     type: ImportResolutionType;
     category: string | null;
     holdingId: string | null;
+    /** What the owner picked for this payee, if anything. */
+    mode: PayeeMode | null;
   }[];
+  ai: AiContext;
 };
 
-export const SORTED_BY = ["owner", "own_transfer", "reversal", "salary", "sip", "payee", "known_name"] as const;
+export const SORTED_BY = ["owner", "own_transfer", "reversal", "salary", "sip", "payee", "known_name", "ai"] as const;
 /** The rule that decided a row. */
 export type SortedBy = (typeof SORTED_BY)[number];
 
@@ -171,7 +176,8 @@ function sortSip(match: SipMatch, row: SortableRow, sips: Sip[]): Sorted {
 
 /**
  * What each row is, and whether the owner has to look at it. The first rule that applies wins: the
- * owner's choice, own transfers, reversals, salary, SIPs, remembered payees, well-known names. The rest has no guess.
+ * owner's choice, own transfers, reversals, salary, SIPs, remembered payees, well-known names, the model's stored
+ * answer. The rest has no guess.
  */
 export function sortRows(rows: SortableRow[], ctx: SortContext): Map<string, Sorted> {
   const result = new Map<string, Sorted>();
@@ -226,11 +232,19 @@ export function sortRows(rows: SortableRow[], ctx: SortContext): Map<string, Sor
         ? undefined
         : ctx.choices.find((c) => c.direction === row.direction && c.payeeKey === payee.key);
     if (choice) {
+      const { direction, payeeKey, mode: picked, category, holdingId } = choice;
       const type = currentType(choice.type);
-      // One broker or clearing house can stand for many funds, so the holding is only a suggestion.
-      const sure = type !== "investment_debit";
-      const { category, holdingId } = choice;
-      result.set(row.id, { ...PENDING, type, category, holdingId, sure, reason: "You chose this before", by: "payee" });
+      const always = payeeMode({ direction, payeeKey, picked }, ctx.ai) === "always";
+      result.set(row.id, {
+        ...PENDING,
+        type,
+        category,
+        holdingId,
+        // One broker or clearing house can stand for many funds, so the holding is only a suggestion.
+        sure: always && type !== "investment_debit",
+        reason: always ? "You chose this before" : `Last time: ${category ?? ROW_TYPE_LABELS[type]}`,
+        by: "payee",
+      });
       continue;
     }
 
@@ -238,6 +252,13 @@ export function sortRows(rows: SortableRow[], ctx: SortContext): Map<string, Sor
     if (known) {
       const { type, category, sure, name } = known;
       result.set(row.id, { ...PENDING, type, category, sure, reason: `Known name: ${name}`, by: "known_name" });
+      continue;
+    }
+
+    const answer = row.direction === "debit" ? ctx.ai.answers.find((a) => a.payeeKey === payee.key) : undefined;
+    if (answer?.kind === "category" && answer.category) {
+      const { category } = answer;
+      result.set(row.id, { ...PENDING, type: "expense", category, sure: true, reason: "Sorted by AI", by: "ai" });
       continue;
     }
 

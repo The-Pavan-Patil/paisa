@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => db?.drop());
 
-const TABLES = ["profiles", "monthly_salary", "holdings", "payee_choices", "categories", "imported_transactions"];
+const TABLES = ["profiles", "monthly_salary", "holdings", "payee_choices", "payee_answers", "categories", "imported_transactions"];
 
 /** Uploads a statement and sorts it as the review does, with what the database holds now. Rows by bank text. */
 async function upload(user: string, txns: FixtureTxn[]) {
