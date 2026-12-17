@@ -1,18 +1,25 @@
 type Row = Record<string, unknown>;
 type Failure = { message: string } | null;
 
+/** Supabase answers a query with at most this many rows. */
+const MAX_ROWS = 1_000;
+
 /**
  * A tiny in-memory Supabase client for route tests: the filters the app uses, select, insert and update.
  * It has no row level security, so a test can check that the code filters by user. Name a table in
- * `failing` and every query on it answers with an error.
+ * `failing` and every query on it answers with an error. A database function answers with what `results`
+ * holds under its name, and `calls` lists the arguments it got.
  */
 export function createFakePostgrest(userId = "u1") {
   const tables: Record<string, Row[]> = {};
   const failing = new Set<string>();
+  const calls: { name: string; args: Row }[] = [];
+  const results: Record<string, { data: unknown; error: Failure }> = {};
 
   const from = (table: string) => {
     let rows = (tables[table] ??= []);
     let patch: Row | null = null;
+    let page: [number, number] = [0, MAX_ROWS - 1];
     const keep = (test: (value: unknown) => boolean) => (column: string) => {
       rows = rows.filter((r) => test(r[column] ?? null));
       return query;
@@ -20,7 +27,7 @@ export function createFakePostgrest(userId = "u1") {
     const run = (): { data: Row[]; error: null } | { data: null; error: Failure } => {
       if (failing.has(table)) return { data: null, error: { message: `${table} is down` } };
       if (patch) rows.forEach((r) => Object.assign(r, patch));
-      return { data: rows.map((r) => ({ ...r })), error: null };
+      return { data: rows.slice(page[0], page[1] + 1).map((r) => ({ ...r })), error: null };
     };
     const one = async () => {
       const { data, error } = run();
@@ -29,6 +36,10 @@ export function createFakePostgrest(userId = "u1") {
     const query = {
       select: () => query,
       order: () => query,
+      range: (first: number, last: number) => {
+        page = [first, Math.min(last, first + MAX_ROWS - 1)];
+        return query;
+      },
       insert: (values: Row) => {
         const row = { id: `new-${tables[table]!.length + 1}`, ...values };
         if (!failing.has(table)) tables[table]!.push(row);
@@ -55,9 +66,20 @@ export function createFakePostgrest(userId = "u1") {
   return {
     tables,
     failing,
-    client: { from, auth: { getUser: async () => ({ data: { user: { id: userId } } }) } },
+    calls,
+    results,
+    client: {
+      from,
+      rpc: async (name: string, args: Row) => {
+        calls.push({ name, args });
+        return results[name] ?? { data: null, error: { message: `${name} has no result` } };
+      },
+      auth: { getUser: async () => ({ data: { user: { id: userId } } }) },
+    },
     reset() {
       for (const name of Object.keys(tables)) delete tables[name];
+      for (const name of Object.keys(results)) delete results[name];
+      calls.length = 0;
       failing.clear();
     },
   };

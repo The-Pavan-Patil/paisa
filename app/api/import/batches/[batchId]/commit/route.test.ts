@@ -53,6 +53,7 @@ describe("POST /api/import/batches/[batchId]/commit", () => {
       "/monthly",
       "/imports",
       "/portfolio",
+      "/analytics",
     ]);
   });
 

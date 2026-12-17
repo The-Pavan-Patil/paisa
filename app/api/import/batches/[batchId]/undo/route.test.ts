@@ -40,6 +40,7 @@ describe.each([
       "/monthly",
       "/imports",
       "/portfolio",
+      "/analytics",
     ]);
   });
 
