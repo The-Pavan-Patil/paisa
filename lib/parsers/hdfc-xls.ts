@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { titleCase } from "@/lib/sorting/payee";
 
 export type ParsedTransaction = {
   date: string;
@@ -31,15 +32,6 @@ export type ParsedStatement = {
   summary: StatementSummary | null;
   transactions: ParsedTransaction[];
 };
-
-function titleCaseWords(s: string): string {
-  return s
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
 
 function cellStr(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -96,12 +88,12 @@ export function cleanMerchantName(narrationRaw: string): string {
 
   const upi = raw.match(/^UPI-([^-]+)-/i);
   if (upi?.[1]) {
-    return `UPI from ${titleCaseWords(upi[1].replace(/_/g, " "))}`;
+    return `UPI from ${titleCase(upi[1].replace(/_/g, " "))}`;
   }
 
   const imps = raw.match(/^IMPS-\d+-([^-]+)-/i);
   if (imps?.[1]) {
-    return `IMPS from ${titleCaseWords(imps[1].replace(/_/g, " "))}`;
+    return `IMPS from ${titleCase(imps[1].replace(/_/g, " "))}`;
   }
 
   if (/^NEFT\s+CR/i.test(raw)) {
@@ -109,7 +101,7 @@ export function cleanMerchantName(narrationRaw: string): string {
     const parts = rest.split("-");
     const sender = parts[1]?.trim();
     if (sender) {
-      return `NEFT from ${titleCaseWords(sender.replace(/_/g, " "))}`;
+      return `NEFT from ${titleCase(sender.replace(/_/g, " "))}`;
     }
   }
 
@@ -120,10 +112,10 @@ export function cleanMerchantName(narrationRaw: string): string {
   const pos = up.match(/\bPOS\b.*?\b(?:\d{4}\s+){0,3}(.+)$/i);
   if (pos?.[1]) {
     const tail = pos[1].trim().replace(/\s+/g, " ");
-    return titleCaseWords(tail.split(/\d{2}:\d{2}/)[0]?.trim() ?? tail);
+    return titleCase(tail.split(/\d{2}:\d{2}/)[0]?.trim() ?? tail);
   }
 
-  return titleCaseWords(raw.slice(0, 80)) || "Unknown";
+  return titleCase(raw.slice(0, 80)) || "Unknown";
 }
 
 /** HDFC prints the name in a cell of its own with a title, and no label. Other exports have a label. */

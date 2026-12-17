@@ -17,6 +17,16 @@ export function normalizeText(text: string): string {
   return text.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
 }
 
+/** "CORNER SHOP" → "Corner Shop" */
+export function titleCase(text: string): string {
+  return text
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 /** "MR. A B EXAMPLE" → "A B EXAMPLE" */
 export function withoutTitle(name: string): string {
   return name.trim().replace(TITLES, "");
