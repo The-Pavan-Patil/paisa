@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { StatementUpload } from "@/components/import/StatementUpload";
 import { ImportReviewDrawer } from "@/components/import/ImportReviewDrawer";
 
-export function MonthlyBankImportButton({ defaultMonth }: { defaultMonth: string }) {
+export function MonthlyBankImportButton() {
   const router = useRouter();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [reviewBatchId, setReviewBatchId] = useState<string | null>(null);
@@ -25,13 +25,8 @@ export function MonthlyBankImportButton({ defaultMonth }: { defaultMonth: string
             <SheetTitle>Import from Bank</SheetTitle>
           </SheetHeader>
           <div className="mt-4 px-4 pb-6">
-            <StatementUpload
-              defaultMonth={defaultMonth}
-              onUploaded={(id) => {
-                setReviewBatchId(id);
-                setSheetOpen(false);
-              }}
-            />
+            {/* Stays open behind the review sheet, so its summary and warnings are still there afterwards. */}
+            <StatementUpload onReview={setReviewBatchId} />
           </div>
         </SheetContent>
       </Sheet>

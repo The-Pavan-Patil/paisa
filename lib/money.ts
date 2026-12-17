@@ -24,3 +24,13 @@ export function parsePaise(value: string | number | null | undefined): number {
   }
   return Math.trunc(n);
 }
+
+/** "₹85,000", or "₹120.50" when there are paise to show. */
+export function formatPaise(paise: number): string {
+  return paiseToRupees(paise).toLocaleString("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+}

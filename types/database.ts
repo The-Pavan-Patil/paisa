@@ -34,6 +34,15 @@ export type ImportResolutionType =
   | "investment_debit"
   | "own_transfer";
 
+/** "always" sorts the payee's rows. "ask" only offers the last choice. */
+export type PayeeMode = "always" | "ask";
+
+/** What the model said about a payee. "removed": the owner removed it, so it is never asked again. */
+export type PayeeAnswerKind = "category" | "investment" | "own_transfer" | "cannot_tell" | "removed";
+
+export type HoldingType = "fund" | "fd" | "gold" | "other";
+export type GoldPurity = "24K" | "22K" | "18K";
+
 export interface Database {
   public: {
     Tables: {
@@ -44,6 +53,7 @@ export interface Database {
           full_name: string | null;
           employer_name: string | null;
           default_salary_paise: number | null;
+          ai_sorting: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -53,6 +63,7 @@ export interface Database {
           full_name?: string | null;
           employer_name?: string | null;
           default_salary_paise?: number | null;
+          ai_sorting?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -62,6 +73,7 @@ export interface Database {
           full_name?: string | null;
           employer_name?: string | null;
           default_salary_paise?: number | null;
+          ai_sorting?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -210,6 +222,7 @@ export interface Database {
           notes: string | null;
           source: LedgerSource;
           imported_transaction_id: string | null;
+          holding_id: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -229,6 +242,7 @@ export interface Database {
           notes?: string | null;
           source?: LedgerSource;
           imported_transaction_id?: string | null;
+          holding_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -248,6 +262,7 @@ export interface Database {
           notes?: string | null;
           source?: LedgerSource;
           imported_transaction_id?: string | null;
+          holding_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -355,6 +370,8 @@ export interface Database {
           statement_to: string | null;
           opening_balance_paise: number | null;
           closing_balance_paise: number | null;
+          statement_check: Json;
+          account_holder: string | null;
           fetched_at: string;
           committed_at: string | null;
           status: ImportBatchStatus;
@@ -375,6 +392,8 @@ export interface Database {
           statement_to?: string | null;
           opening_balance_paise?: number | null;
           closing_balance_paise?: number | null;
+          statement_check?: Json;
+          account_holder?: string | null;
           fetched_at?: string;
           committed_at?: string | null;
           status?: ImportBatchStatus;
@@ -395,6 +414,8 @@ export interface Database {
           statement_to?: string | null;
           opening_balance_paise?: number | null;
           closing_balance_paise?: number | null;
+          statement_check?: Json;
+          account_holder?: string | null;
           fetched_at?: string;
           committed_at?: string | null;
           status?: ImportBatchStatus;
@@ -426,8 +447,11 @@ export interface Database {
           review_status: ImportedReviewStatus;
           resolution_type: ImportResolutionType;
           resolved_category_name: string | null;
+          holding_id: string | null;
+          payee_key: string | null;
           staging_meta: Json;
           dedup_key: string | null;
+          bank_ref: string | null;
           linked_table: string | null;
           linked_row_id: string | null;
           linked_expense_id: string | null;
@@ -454,8 +478,11 @@ export interface Database {
           review_status?: ImportedReviewStatus;
           resolution_type?: ImportResolutionType;
           resolved_category_name?: string | null;
+          holding_id?: string | null;
+          payee_key?: string | null;
           staging_meta?: Json;
           dedup_key?: string | null;
+          bank_ref?: string | null;
           linked_table?: string | null;
           linked_row_id?: string | null;
           linked_expense_id?: string | null;
@@ -482,13 +509,160 @@ export interface Database {
           review_status?: ImportedReviewStatus;
           resolution_type?: ImportResolutionType;
           resolved_category_name?: string | null;
+          holding_id?: string | null;
+          payee_key?: string | null;
           staging_meta?: Json;
           dedup_key?: string | null;
+          bank_ref?: string | null;
           linked_table?: string | null;
           linked_row_id?: string | null;
           linked_expense_id?: string | null;
           linked_credit_id?: string | null;
           linked_investment_id?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      holdings: {
+        Row: {
+          id: string;
+          user_id: string;
+          type: HoldingType;
+          name: string;
+          scheme_code: string | null;
+          sip_amount_paise: number | null;
+          sip_day: number | null;
+          sip_payee_key: string | null;
+          principal_paise: number | null;
+          rate_bps: number | null;
+          start_date: string | null;
+          maturity_date: string | null;
+          interest_paid_out: boolean;
+          purity: GoldPurity | null;
+          opening_units: number | null;
+          opening_grams: number | null;
+          opening_invested_paise: number | null;
+          opening_as_of: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          type: HoldingType;
+          name: string;
+          scheme_code?: string | null;
+          sip_amount_paise?: number | null;
+          sip_day?: number | null;
+          sip_payee_key?: string | null;
+          principal_paise?: number | null;
+          rate_bps?: number | null;
+          start_date?: string | null;
+          maturity_date?: string | null;
+          interest_paid_out?: boolean;
+          purity?: GoldPurity | null;
+          opening_units?: number | null;
+          opening_grams?: number | null;
+          opening_invested_paise?: number | null;
+          opening_as_of?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          type?: HoldingType;
+          name?: string;
+          scheme_code?: string | null;
+          sip_amount_paise?: number | null;
+          sip_day?: number | null;
+          sip_payee_key?: string | null;
+          principal_paise?: number | null;
+          rate_bps?: number | null;
+          start_date?: string | null;
+          maturity_date?: string | null;
+          interest_paid_out?: boolean;
+          purity?: GoldPurity | null;
+          opening_units?: number | null;
+          opening_grams?: number | null;
+          opening_invested_paise?: number | null;
+          opening_as_of?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      payee_choices: {
+        Row: {
+          id: string;
+          user_id: string;
+          direction: "credit" | "debit";
+          payee_key: string;
+          label: string;
+          resolution_type: ImportResolutionType;
+          category_id: string | null;
+          holding_id: string | null;
+          mode: PayeeMode | null;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          direction: "credit" | "debit";
+          payee_key: string;
+          label: string;
+          resolution_type: ImportResolutionType;
+          category_id?: string | null;
+          holding_id?: string | null;
+          mode?: PayeeMode | null;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          direction?: "credit" | "debit";
+          payee_key?: string;
+          label?: string;
+          resolution_type?: ImportResolutionType;
+          category_id?: string | null;
+          holding_id?: string | null;
+          mode?: PayeeMode | null;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      payee_answers: {
+        Row: {
+          id: string;
+          user_id: string;
+          payee_key: string;
+          label: string;
+          kind: PayeeAnswerKind;
+          category_id: string | null;
+          confidence: number | null;
+          model: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          payee_key: string;
+          label: string;
+          kind: PayeeAnswerKind;
+          category_id?: string | null;
+          confidence?: number | null;
+          model?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          payee_key?: string;
+          label?: string;
+          kind?: PayeeAnswerKind;
+          category_id?: string | null;
+          confidence?: number | null;
+          model?: string | null;
           created_at?: string;
         };
         Relationships: [];
@@ -529,6 +703,93 @@ export interface Database {
       investment_totals_by_kind: {
         Args: { p_user_id: string };
         Returns: { kind: InvestmentKind; total_paise: number }[];
+      };
+      reopen_months_from: {
+        Args: { p_month: string };
+        Returns: string[];
+      };
+      sip_due: {
+        Args: { p_day: number; p_date: string };
+        Returns: string | null;
+      };
+      stage_statement_import: {
+        Args: { p_batch: Json; p_rows: Json };
+        Returns: {
+          batch_id: string;
+          total: number;
+          new: number;
+          repeats: number;
+          waiting: { batch_id: string; rows: number }[];
+        };
+      };
+      commit_statement_import_batch: {
+        Args: { p_batch_id: string; p_ids: string[]; p_salary_choices?: Json };
+        Returns:
+          | {
+              status: "saved";
+              saved: number;
+              left_out: number;
+              waiting: number;
+              salary: {
+                month: string;
+                outcome: "set" | "confirmed" | "kept" | "updated" | "extra_credit";
+                moved_paise?: number;
+              }[];
+            }
+          | {
+              status: "salary_choice_needed";
+              rows: { id: string; month: string; current_paise: number; statement_paise: number }[];
+            }
+          | { status: "category_needed"; ids: string[] }
+          | { status: "holding_needed"; ids: string[] }
+          | { status: "month_closed"; months: string[] }
+          | { status: "rows_not_found"; ids: string[] };
+      };
+      delete_holding: {
+        Args: { p_id: string };
+        Returns: { status: "deleted" } | { status: "in_use"; entries: number } | { status: "not_found" };
+      };
+      correct_saved_payments: {
+        Args: {
+          p_id: string;
+          p_other_ids: string[];
+          p_type: ImportResolutionType;
+          p_category_id: string | null;
+          p_holding_id: string | null;
+          p_payee_key: string | null;
+          p_remember: boolean;
+          p_mode?: PayeeMode | null;
+        };
+        Returns:
+          | { status: "corrected"; changed: number; closed_others: number; remembered: boolean }
+          | { status: "not_found" }
+          | { status: "month_closed"; months: string[] }
+          | { status: "category_needed" }
+          | { status: "holding_needed" };
+      };
+      set_payee_mode: {
+        Args: { p_direction: "credit" | "debit"; p_payee_key: string; p_mode: PayeeMode };
+        Returns: { status: "saved" } | { status: "not_found" };
+      };
+      forget_payee: {
+        Args: { p_direction: "credit" | "debit"; p_payee_key: string };
+        Returns: { status: "forgotten" } | { status: "not_found" };
+      };
+      undo_statement_import_batch: {
+        Args: { p_batch_id: string };
+        Returns:
+          | { status: "done"; removed: number }
+          | { status: "nothing_to_undo" }
+          | { status: "too_late" }
+          | { status: "month_closed"; months: string[] };
+      };
+      delete_statement_import_batch: {
+        Args: { p_batch_id: string };
+        Returns:
+          | { status: "done"; removed: number }
+          | { status: "nothing_to_undo" }
+          | { status: "too_late" }
+          | { status: "month_closed"; months: string[] };
       };
     };
     Enums: {

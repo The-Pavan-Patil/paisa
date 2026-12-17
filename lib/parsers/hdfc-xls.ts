@@ -1,12 +1,5 @@
 import * as XLSX from "xlsx";
-
-export type SuggestedType =
-  | "salary_credit"
-  | "additional_credit"
-  | "investment_debit"
-  | "expense"
-  | "own_transfer"
-  | "ignore";
+import { titleCase } from "@/lib/sorting/payee";
 
 export type ParsedTransaction = {
   date: string;
@@ -15,11 +8,16 @@ export type ParsedTransaction = {
   direction: "credit" | "debit";
   amount: number;
   closingBalanceSnapshot: number;
-  suggestedType: SuggestedType;
-  suggestedCategory: string | null;
-  confidence: number;
-  requiresFundName?: boolean;
-  fundNameHint?: string | null;
+  /** The bank's reference number without leading zeros; null when blank or all zeros. */
+  bankRef: string | null;
+};
+
+/** What the bank itself states at the end of the file. */
+export type StatementSummary = {
+  opening: number;
+  closing: number;
+  debitCount: number | null;
+  creditCount: number | null;
 };
 
 export type ParsedStatement = {
@@ -27,22 +25,13 @@ export type ParsedStatement = {
   accountHolder: string;
   statementFrom: string;
   statementTo: string;
-  openingBalance: number;
-  closingBalance: number;
+  /** Null unless the file states it. Never worked out from the rows, or the completeness check would always pass. */
+  openingBalance: number | null;
+  closingBalance: number | null;
+  /** Null unless the file states both balances. */
+  summary: StatementSummary | null;
   transactions: ParsedTransaction[];
 };
-
-const KNOWN_SUBSCRIPTION = /NETFLIX|SPOTIFY|HOTSTAR|YOUTUBE|PRIME VIDEO|APPLE\.COM\/BILL|GOOGLE ONE|CURSOR|OPENAI/i;
-const KNOWN_FUND = /PARAG PARIKH|PPFAS|HDFC (MIDCAP|INDEX)|AXIS (BLUECHIP|MIDCAP)|SBI SMALL CAP|ICICI PRUDENTIAL/i;
-
-function titleCaseWords(s: string): string {
-  return s
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
 
 function cellStr(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -55,6 +44,18 @@ function cellNum(v: unknown): number {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   const n = Number(String(v).replace(/,/g, ""));
   return Number.isFinite(n) ? n : 0;
+}
+
+/** Like `cellNum`, but tells a missing or non-numeric cell apart from a zero. */
+function cellNumOrNull(v: unknown): number | null {
+  const s = cellStr(v).replace(/,/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseBankRef(v: unknown): string | null {
+  return cellStr(v).replace(/^0+/, "") || null;
 }
 
 function parseSheetDate(v: unknown): string | null {
@@ -87,12 +88,12 @@ export function cleanMerchantName(narrationRaw: string): string {
 
   const upi = raw.match(/^UPI-([^-]+)-/i);
   if (upi?.[1]) {
-    return `UPI from ${titleCaseWords(upi[1].replace(/_/g, " "))}`;
+    return `UPI from ${titleCase(upi[1].replace(/_/g, " "))}`;
   }
 
   const imps = raw.match(/^IMPS-\d+-([^-]+)-/i);
   if (imps?.[1]) {
-    return `IMPS from ${titleCaseWords(imps[1].replace(/_/g, " "))}`;
+    return `IMPS from ${titleCase(imps[1].replace(/_/g, " "))}`;
   }
 
   if (/^NEFT\s+CR/i.test(raw)) {
@@ -100,7 +101,7 @@ export function cleanMerchantName(narrationRaw: string): string {
     const parts = rest.split("-");
     const sender = parts[1]?.trim();
     if (sender) {
-      return `NEFT from ${titleCaseWords(sender.replace(/_/g, " "))}`;
+      return `NEFT from ${titleCase(sender.replace(/_/g, " "))}`;
     }
   }
 
@@ -111,136 +112,39 @@ export function cleanMerchantName(narrationRaw: string): string {
   const pos = up.match(/\bPOS\b.*?\b(?:\d{4}\s+){0,3}(.+)$/i);
   if (pos?.[1]) {
     const tail = pos[1].trim().replace(/\s+/g, " ");
-    return titleCaseWords(tail.split(/\d{2}:\d{2}/)[0]?.trim() ?? tail);
+    return titleCase(tail.split(/\d{2}:\d{2}/)[0]?.trim() ?? tail);
   }
 
-  return titleCaseWords(raw.slice(0, 80)) || "Unknown";
+  return titleCase(raw.slice(0, 80)) || "Unknown";
 }
 
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+const HOLDER_TITLE = /^(?:MR|MRS|MS|MISS|DR|SMT|SHRI|M\/S)(?:\.\s*|\s+)(?=\S)/i;
+const HOLDER_LABEL = /^(?:customer|account(?:\s+holder)?)\s*name\s*:\s*/i;
+/** Streets and buildings are named after people, with their titles: "DR EXAMPLE ROAD". */
+const ADDRESS =
+  /[\d,]|\b(?:ROAD|RD|STREET|ST|MARG|PATH|SALAI|NAGAR|CHOWK|CIRCLE|CROSS|LANE|COLONY|LAYOUT|SOCIETY|CHS|APARTMENTS?|APTS?|TOWERS?|HEIGHTS|BUILDING|BLDG|BHAVAN|BHAWAN|HOUSE|COMPLEX|PLAZA|ENCLAVE|SECTOR|BLOCK|FLOOR|FLAT|BRANCH)\b/i;
 
-type ClassifiedPartial = {
-  merchantClean: string;
-  suggestedType: SuggestedType;
-  suggestedCategory: string | null;
-  confidence: number;
-  requiresFundName?: boolean;
-  fundNameHint?: string | null;
-};
-
-function classifyTransaction(
-  narrationRaw: string,
-  direction: "credit" | "debit",
-  opts: { employerName: string | null; accountHolder: string },
-): ClassifiedPartial {
-  const upper = narrationRaw.toUpperCase();
-  const employer = (opts.employerName ?? "").trim().toUpperCase();
-  const holder = (opts.accountHolder ?? "").trim().toUpperCase();
-
-  const merchantClean = cleanMerchantName(narrationRaw);
-
-  if (holder.length >= 3) {
-    const reSelf = new RegExp(`${escapeRe(holder)}.{0,80}${escapeRe(holder)}`, "i");
-    if (reSelf.test(upper) || /\bSELF\s+TO\s+SELF\b/i.test(narrationRaw) || /\bOWN\s+ACCOUNT\b/i.test(upper)) {
-      return {
-        merchantClean,
-        suggestedType: "own_transfer",
-        suggestedCategory: null,
-        confidence: 0.9,
-        requiresFundName: false,
-        fundNameHint: null,
-      };
-    }
+/**
+ * The account holder's name without its title, or "". HDFC prints it in a cell of its own with a title, and no
+ * label. Other exports have a label. A wrong name here is worse than none: the filter for what leaves the app
+ * would look for the wrong one.
+ */
+function extractAccountHolder(rows: unknown[][], headerIdx: number): string {
+  const head = rows.slice(0, Math.max(headerIdx, 0)).map((r) => r.map(cellStr));
+  for (const cells of head) {
+    const at = cells.findIndex((c) => HOLDER_LABEL.test(c));
+    const value = at < 0 ? "" : cells[at]!.replace(HOLDER_LABEL, "") || cells.slice(at + 1).find(Boolean);
+    if (value) return value.replace(HOLDER_TITLE, "");
   }
-
-  if (direction === "debit" && upper.includes("ACH D")) {
-    const fundMatch = narrationRaw.match(KNOWN_FUND);
-    return {
-      merchantClean,
-      suggestedType: "investment_debit",
-      suggestedCategory: "SIP / Auto-Debit / EMI",
-      confidence: 0.85,
-      requiresFundName: !fundMatch,
-      fundNameHint: fundMatch ? fundMatch[0] : null,
-    };
-  }
-
-  const isUpiImpsNeftCr =
-    direction === "credit" &&
-    (upper.includes("NEFT CR") || upper.includes("IMPS") || upper.includes("UPI"));
-
-  if (isUpiImpsNeftCr) {
-    if (employer && upper.includes(employer)) {
-      return {
-        merchantClean,
-        suggestedType: "salary_credit",
-        suggestedCategory: "Salary",
-        confidence: 0.92,
-        requiresFundName: false,
-        fundNameHint: null,
-      };
-    }
-    let cat: string | null = "Other Credit";
-    if (upper.includes("UPI")) cat = "UPI Transfer Received";
-    else if (upper.includes("IMPS")) cat = "IMPS Received";
-    else if (upper.includes("NEFT CR")) cat = "NEFT Received";
-    return {
-      merchantClean,
-      suggestedType: "additional_credit",
-      suggestedCategory: cat,
-      confidence: 0.88,
-      requiresFundName: false,
-      fundNameHint: null,
-    };
-  }
-
-  if (direction === "debit" && (upper.includes("POS") || KNOWN_SUBSCRIPTION.test(narrationRaw))) {
-    let cat = "Shopping";
-    if (KNOWN_SUBSCRIPTION.test(narrationRaw)) cat = "Subscriptions";
-    return {
-      merchantClean,
-      suggestedType: "expense",
-      suggestedCategory: cat,
-      confidence: 0.8,
-      requiresFundName: false,
-      fundNameHint: null,
-    };
-  }
-
-  if (direction === "debit") {
-    return {
-      merchantClean,
-      suggestedType: "expense",
-      suggestedCategory: "Other Expense",
-      confidence: 0.5,
-      requiresFundName: false,
-      fundNameHint: null,
-    };
-  }
-
-  return {
-    merchantClean,
-    suggestedType: "additional_credit",
-    suggestedCategory: "Other Credit",
-    confidence: 0.5,
-    requiresFundName: false,
-    fundNameHint: null,
-  };
-}
-
-function extractAccountHolder(rows: unknown[][]): string {
-  const head = rows.slice(0, 25).map((r) => r.map(cellStr).join(" ")).join("\n");
-  const m =
-    head.match(/(?:customer\s*name|account\s*name)\s*:\s*([^\n\r|]+)/i) ||
-    head.match(/name\s*:\s*([A-Za-z][A-Za-z\s.'-]{2,60})/i);
-  return m?.[1]?.trim() ?? "";
+  const holder = head.flat().find((c) => HOLDER_TITLE.test(c) && !ADDRESS.test(c));
+  return holder?.replace(HOLDER_TITLE, "") ?? "";
 }
 
 function extractStatementRange(rows: unknown[][]): { from: string; to: string } {
   const blob = rows.slice(0, 25).map((r) => r.map(cellStr).join(" ")).join(" ");
-  const m = blob.match(/from\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s*to\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})/i);
+  const m = blob.match(
+    /from\s*:?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s*to\s*:?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})/i,
+  );
   if (m?.[1] && m[2]) {
     const a = normalizeAnyDate(m[1]);
     const b = normalizeAnyDate(m[2]);
@@ -264,41 +168,31 @@ function normalizeAnyDate(s: string): string | null {
   return null;
 }
 
-function parseSummaryBalances(rows: unknown[][], headerIdx: number): { opening: number; closing: number } {
-  let opening = 0;
-  let closing = 0;
-  for (let i = headerIdx + 1; i < rows.length; i++) {
-    const row = rows[i] ?? [];
-    const line = row.map(cellStr).join(" ").toUpperCase();
-    if (!line.trim()) continue;
-    const rowNums = row.map(cellNum);
-    const bigNums = rowNums.filter((n) => Math.abs(n) > 1);
-    if (line.includes("OPENING") && line.includes("BALANCE")) {
-      opening = bigNums[0] ?? opening;
-    }
-    if (line.includes("CLOSING") && line.includes("BALANCE")) {
-      closing = bigNums[bigNums.length - 1] ?? closing;
-    }
-    if (/OPENING.*BALANCE/i.test(line) && bigNums.length) opening = bigNums[0] ?? opening;
-    if (/CLOSING.*BALANCE/i.test(line) && bigNums.length) closing = bigNums[bigNums.length - 1] ?? closing;
+/**
+ * The value that belongs to a label in the summary. Older exports put it further right on the
+ * same row; current ones put it in the same column, one row below.
+ */
+function summaryValue(rows: unknown[][], start: number, label: RegExp): number | null {
+  for (let r = start; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    const col = row.findIndex((c) => label.test(cellStr(c)));
+    if (col < 0) continue;
+    const sameRow = row.slice(col + 1).map(cellNumOrNull).find((n) => n !== null);
+    return sameRow ?? cellNumOrNull(rows[r + 1]?.[col]);
   }
-  if (opening === 0 && closing === 0) {
-    for (let i = headerIdx + 1; i < rows.length; i++) {
-      const row = rows[i] ?? [];
-      const cells = row.map(cellStr);
-      const joined = cells.join("|").toUpperCase();
-      if (joined.includes("OPENING") && joined.includes("CLOSING")) {
-        const nums = row.map(cellNum);
-        const vals = nums.filter((n) => n !== 0);
-        if (vals.length >= 2) {
-          opening = vals[0]!;
-          closing = vals[vals.length - 1]!;
-          break;
-        }
-      }
-    }
-  }
-  return { opening, closing };
+  return null;
+}
+
+function parseSummary(rows: unknown[][], start: number): StatementSummary | null {
+  const opening = summaryValue(rows, start, /^opening\s+bal/i);
+  const closing = summaryValue(rows, start, /^closing\s+bal/i);
+  if (opening === null || closing === null) return null;
+  return {
+    opening,
+    closing,
+    debitCount: summaryValue(rows, start, /^dr\.?\s*count/i),
+    creditCount: summaryValue(rows, start, /^cr\.?\s*count/i),
+  };
 }
 
 function isAsteriskSeparator(value: string): boolean {
@@ -323,10 +217,7 @@ function headerColIndex(header: unknown[], ...names: string[]): number {
   return -1;
 }
 
-export function parseHdfcXls(
-  buffer: Buffer,
-  options?: { employerName?: string | null },
-): ParsedStatement {
+export function parseHdfcXls(buffer: Buffer): ParsedStatement {
   const wb = XLSX.read(buffer, { type: "buffer", cellDates: true });
   const sheetName = wb.SheetNames[0];
   if (!sheetName) {
@@ -341,101 +232,78 @@ export function parseHdfcXls(
   // AUDIT L3: keep the raw signature cell so the upload route can verify it
   // without re-running XLSX.read just to peek at cell A1.
   const bankName = cellStr(rows[0]?.[0]);
-  const accountHolder = extractAccountHolder(rows);
+  const headerIdx = findHeaderRowIndex(rows);
+  const accountHolder = extractAccountHolder(rows, headerIdx);
   const range = extractStatementRange(rows);
 
-  const headerIdx = findHeaderRowIndex(rows);
   if (headerIdx < 0) {
-    return {
-      bankName,
-      accountHolder,
-      statementFrom: range.from,
-      statementTo: range.to,
-      openingBalance: 0,
-      closingBalance: 0,
-      transactions: [],
-    };
+    return { ...emptyStatement(bankName), accountHolder, statementFrom: range.from, statementTo: range.to };
   }
 
   const header = rows[headerIdx] ?? [];
   const ciDate = 0;
   const ciNarr = headerColIndex(header, "narration", "remarks");
+  const ciRef = headerColIndex(header, "ref.no", "ref no");
   const ciWithdraw = headerColIndex(header, "withdrawal");
   const ciDeposit = headerColIndex(header, "deposit");
   const ciClose = headerColIndex(header, "closing balance", "balance");
 
   const narrIdx = ciNarr >= 0 ? ciNarr : 1;
+  const refIdx = ciRef >= 0 ? ciRef : 2;
   const withdrawIdx = ciWithdraw >= 0 ? ciWithdraw : 4;
   const depositIdx = ciDeposit >= 0 ? ciDeposit : 5;
   const closeIdx = ciClose >= 0 ? ciClose : 6;
 
   const transactions: ParsedTransaction[] = [];
-  for (let r = headerIdx + 2; r < rows.length; r++) {
+  let summaryStart = headerIdx + 1;
+  for (let r = headerIdx + 1; r < rows.length; r++) {
     const row = rows[r] ?? [];
     const dateCell = cellStr(row[ciDate]);
     const narr = cellStr(row[narrIdx]);
 
-    if (!dateCell && !narr) break;
-    if (dateCell.startsWith("***") || isAsteriskSeparator(dateCell)) continue;
-    if (!narr || isAsteriskSeparator(narr) || narr.startsWith("***")) {
-      if (!dateCell) break;
+    if (!dateCell && !narr) {
+      // Blank rows may sit under the header. After a transaction, one ends the list.
+      if (transactions.length) break;
       continue;
     }
+    if (dateCell.startsWith("***") || isAsteriskSeparator(dateCell)) continue;
 
     const dateStr = parseSheetDate(row[ciDate]);
     if (!dateStr) continue;
 
-    const w = cellNum(row[withdrawIdx]);
-    const d = cellNum(row[depositIdx]);
-    const direction: "credit" | "debit" = d > 0 ? "credit" : "debit";
-    const amount = direction === "credit" ? d : w;
-    if (!amount || amount <= 0) continue;
+    // HDFC prints money coming back as a negative withdrawal, so the sign decides the direction.
+    const signed = cellNum(row[depositIdx]) || -cellNum(row[withdrawIdx]);
+    if (!signed) continue;
+    const direction: "credit" | "debit" = signed > 0 ? "credit" : "debit";
+    const amount = Math.abs(signed);
 
     const closingSnapshot = cellNum(row[closeIdx]);
-
-    const cls = classifyTransaction(narr, direction, {
-      employerName: options?.employerName ?? null,
-      accountHolder,
-    });
 
     transactions.push({
       date: dateStr,
       narrationRaw: narr,
-      merchantClean: cls.merchantClean,
+      merchantClean: cleanMerchantName(narr),
       direction,
       amount,
       closingBalanceSnapshot: closingSnapshot,
-      suggestedType: cls.suggestedType,
-      suggestedCategory: cls.suggestedCategory,
-      confidence: cls.confidence,
-      requiresFundName: cls.requiresFundName,
-      fundNameHint: cls.fundNameHint ?? null,
+      bankRef: parseBankRef(row[refIdx]),
     });
+    summaryStart = r + 1;
   }
 
-  let { opening, closing } = parseSummaryBalances(rows, headerIdx);
-  if (opening === 0 && transactions.length) {
-    const first = transactions[0]!;
-    if (first.direction === "credit") {
-      opening = first.closingBalanceSnapshot - first.amount;
-    } else {
-      opening = first.closingBalanceSnapshot + first.amount;
-    }
-  }
-  if (closing === 0 && transactions.length) {
-    closing = transactions[transactions.length - 1]!.closingBalanceSnapshot;
-  }
-
-  const statementFrom = range.from || transactions[0]?.date || "";
-  const statementTo = range.to || transactions[transactions.length - 1]?.date || "";
+  const summary = parseSummary(rows, summaryStart);
+  const dates = transactions.map((t) => t.date).sort();
+  const statementFrom = range.from || dates[0] || "";
+  const statementTo = range.to || dates[dates.length - 1] || "";
 
   return {
     bankName,
     accountHolder,
     statementFrom,
     statementTo,
-    openingBalance: opening,
-    closingBalance: closing,
+    openingBalance: summary?.opening ?? null,
+    closingBalance: summary?.closing ?? null,
+    summary,
     transactions,
   };
 }
@@ -446,8 +314,9 @@ function emptyStatement(bank: string): ParsedStatement {
     accountHolder: "",
     statementFrom: "",
     statementTo: "",
-    openingBalance: 0,
-    closingBalance: 0,
+    openingBalance: null,
+    closingBalance: null,
+    summary: null,
     transactions: [],
   };
 }

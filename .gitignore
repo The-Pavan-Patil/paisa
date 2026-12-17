@@ -28,3 +28,7 @@ yarn-error.log*
 
 # vercel
 .vercel
+
+# bank statements are private and never belong here
+*.xls
+*.xlsx

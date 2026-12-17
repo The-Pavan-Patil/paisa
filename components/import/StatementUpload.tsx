@@ -1,42 +1,43 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useState } from "react";
 import { useAsyncAction } from "@/lib/hooks/use-async-action";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { InlineAlert } from "@/components/feedback/inline-alert";
+import { rowsText, statementCheckText, uploadSummaryText, type UploadResult } from "@/lib/domain/importMessages";
 import { cn } from "@/lib/utils";
 
 export function StatementUpload({
-  defaultMonth,
-  onUploaded,
+  onReview,
   disabled,
 }: {
-  defaultMonth: string;
-  onUploaded: (batchId: string) => void;
+  /** Opens the review sheet of an upload: this one when it has new rows, or an earlier one on request. */
+  onReview: (batchId: string) => void;
   disabled?: boolean;
 }) {
-  const [month, setMonth] = useState(defaultMonth);
+  const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<UploadResult | null>(null);
 
-  // AUDIT L5: month is uncontrolled-with-default. If the page changes its idea
-  // of "current month" (e.g. user navigates to a different month context), we
-  // reset the local input. In-progress edits are clobbered intentionally so the
-  // form doesn't desync from the surrounding page state.
-  useEffect(() => {
-    setMonth(defaultMonth);
-  }, [defaultMonth]);
-
-  const onDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setDrag(false);
-    const f = e.dataTransfer.files?.[0];
-    if (f) setFile(f);
+  const pickFile = useCallback((f: File | null) => {
+    setFile(f);
+    setError(null);
+    setResult(null);
   }, []);
+
+  const onDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      setDrag(false);
+      const f = e.dataTransfer.files?.[0];
+      if (f) pickFile(f);
+    },
+    [pickFile],
+  );
 
   const { run: upload, pending: loading } = useAsyncAction(async () => {
     if (!file) {
@@ -44,37 +45,36 @@ export function StatementUpload({
       return;
     }
     setError(null);
+    setResult(null);
     const fd = new FormData();
     fd.set("file", file);
-    fd.set("month", `${month}-01`);
-    const res = await fetch("/api/import/upload", { method: "POST", body: fd });
-    const json = (await res.json()) as { batchId?: string; error?: { message?: string } };
-    if (!res.ok) {
-      setError(json.error?.message ?? "Upload failed");
-      return;
+    try {
+      const res = await fetch("/api/import/upload", { method: "POST", body: fd });
+      const json = (await res.json()) as UploadResult & { error?: { message?: string } };
+      if (!res.ok) {
+        setError(json.error?.message ?? "Upload failed");
+        return;
+      }
+      setResult(json);
+      router.refresh();
+      if (json.new > 0) onReview(json.batchId);
+    } catch {
+      setError("Upload failed. Check your connection and try again.");
     }
-    if (json.batchId) onUploaded(json.batchId);
   });
+
+  const checkText = result ? statementCheckText(result.check) : null;
 
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-sm">Bank statement</CardTitle>
-        <CardDescription className="text-xs">HDFC XLS, XLSX, or CSV (v1)</CardDescription>
+        <CardDescription className="text-xs">
+          HDFC XLS, XLSX, or CSV. Upload part of a month now and the full month later: rows already in Paisa are not
+          added again.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-xs">
-        <div className="space-y-1">
-          <Label htmlFor="stmt-month">Month for this statement</Label>
-          <Input
-            id="stmt-month"
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className="w-44"
-            disabled={disabled || loading}
-          />
-        </div>
-
         <div
           className={cn(
             "flex min-h-[120px] cursor-pointer flex-col items-center justify-center rounded-md border border-dashed border-zinc-300 bg-zinc-50 p-4 text-center text-zinc-600 transition",
@@ -95,14 +95,27 @@ export function StatementUpload({
             type="file"
             accept=".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
             className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
           />
         </div>
 
         {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
 
+        {result ? <p className="text-zinc-700">{uploadSummaryText(result)}</p> : null}
+        {checkText ? <InlineAlert variant="warning">{checkText}</InlineAlert> : null}
+        {result?.waiting.map((w) => (
+          <div key={w.batchId} className="flex flex-wrap items-center justify-between gap-2 text-zinc-700">
+            <span>
+              {rowsText(w.rows)} from an earlier upload still {w.rows === 1 ? "needs" : "need"} review.
+            </span>
+            <Button type="button" size="sm" variant="outline" onClick={() => onReview(w.batchId)}>
+              Review them
+            </Button>
+          </div>
+        ))}
+
         <Button type="button" size="sm" onClick={() => void upload()} disabled={disabled || loading || !file}>
-          {loading ? "Parsing…" : "Upload & Parse"}
+          {loading ? "Reading…" : "Upload"}
         </Button>
       </CardContent>
     </Card>

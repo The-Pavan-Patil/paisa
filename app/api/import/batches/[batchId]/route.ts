@@ -3,34 +3,63 @@ import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Database } from "@/types/database";
-import { badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
-import { mergeFundName } from "@/lib/domain/stagingMeta";
+import { apiError, badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
+import { undoResponse } from "@/lib/http/undo-response";
+import { loadClosedMonths } from "@/lib/domain/monthLock";
+import { reviewGroup } from "@/lib/domain/importReview";
+import { mergeChoice, stagingSortedBy } from "@/lib/domain/stagingMeta";
+import { aiReady } from "@/lib/integrations/openrouter";
+import { allRows } from "@/lib/queries/all-rows";
+import { loadHoldingRows } from "@/lib/queries/holdings";
+import { bankText, loadCategories, loadOwnNames, toSortable, unansweredPayees } from "@/lib/queries/importRows";
+import { loadSortContext } from "@/lib/queries/sortContext";
+import { readPayee } from "@/lib/sorting/payee";
+import { payeeMode } from "@/lib/sorting/payeeMode";
+import { beatsPayee, SORTED_BY, sortRows } from "@/lib/sorting/sortRows";
 
-type ImportedTxnUpdate = Database["public"]["Tables"]["imported_transactions"]["Update"];
+type ImportedTxns = Database["public"]["Tables"]["imported_transactions"];
+type ImportedTxnUpdate = ImportedTxns["Update"];
+type WaitingRow = Pick<
+  ImportedTxns["Row"],
+  | "id"
+  | "staging_meta"
+  | "narration_raw"
+  | "description_raw"
+  | "resolution_type"
+  | "resolved_category_name"
+  | "holding_id"
+>;
 
 const idSchema = z.string().uuid();
 
 const patchItemSchema = z.object({
   id: z.string().uuid(),
-  review_status: z.enum(["pending", "imported", "skipped", "duplicate", "ignored"]).optional(),
-  resolved_type: z
-    .enum([
-      "pending",
-      "credit",
-      "expense",
-      "investment",
-      "ignore",
-      "salary_credit",
-      "additional_credit",
-      "investment_debit",
-      "own_transfer",
-    ])
-    .optional(),
-  resolved_category: z.string().nullable().optional(),
-  fund_name: z.string().nullable().optional(),
+  resolved_type: z.enum([
+    "pending",
+    "expense",
+    "investment_debit",
+    "salary_credit",
+    "additional_credit",
+    "own_transfer",
+    "ignore",
+  ]),
+  resolved_category: z.string().nullable(),
+  holding_id: z.string().uuid().nullable(),
+  /** The owner decided this row. One that Paisa sorted is sorted again next time. */
+  chosen: z.boolean(),
+  remember: z.boolean(),
+  /** Set only when the owner picked one. */
+  mode: z.enum(["always", "ask"]).nullable(),
+  /** The rule that sorted it, as the review showed it. */
+  sorted_by: z.enum(SORTED_BY).nullable(),
 });
 
 const patchBodySchema = z.array(patchItemSchema).min(1);
+
+const lookupFailed = (e: unknown) =>
+  serverError(e instanceof Error ? e.message : "Could not load this upload", { code: "lookup_failed" });
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export async function GET(_req: Request, ctx: { params: Promise<{ batchId: string }> }) {
   const { batchId } = await ctx.params;
@@ -54,28 +83,61 @@ export async function GET(_req: Request, ctx: { params: Promise<{ batchId: strin
     .eq("user_id", user.id)
     .maybeSingle();
 
-  if (bErr || !batch) {
+  if (bErr) {
+    return lookupFailed(new Error(bErr.message));
+  }
+  if (!batch) {
     return notFound();
   }
 
-  const { data: txs, error: tErr } = await supabase
-    .from("imported_transactions")
-    .select("*")
-    .eq("batch_id", parsed.data)
-    .eq("user_id", user.id)
-    .order("txn_date", { ascending: true });
+  try {
+    const rows = await allRows((first, last) =>
+      supabase
+        .from("imported_transactions")
+        .select("*")
+        .eq("batch_id", parsed.data)
+        .eq("user_id", user.id)
+        .order("txn_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(first, last),
+    );
+    const waiting = rows.filter((r) => r.review_status === "pending").map(toSortable);
 
-  if (tErr) {
-    return serverError(tErr.message, { code: "tx_query_failed" });
+    const [categories, holdings, closedMonths, ownNames, context] = await Promise.all([
+      loadCategories(supabase, user.id),
+      loadHoldingRows(supabase, user.id),
+      loadClosedMonths(supabase, user.id),
+      loadOwnNames(supabase, user.id, batch.account_holder),
+      loadSortContext(supabase, user.id, [...new Set(waiting.map((r) => r.date.slice(0, 7)))]),
+    ]);
+
+    const sortedById = sortRows(waiting, context);
+    const newPayees = await unansweredPayees(supabase, user.id, waiting, sortedById, context, ownNames);
+    const transactions = rows.map((row) => {
+      const result = sortedById.get(row.id);
+      // In the owner's own spelling. One they do not have is no category at all, so they are asked.
+      const category = categories.find((c) => c.is_expense && result?.category && sameName(c.name, result.category));
+      const sorted = result ? { ...result, category: category?.name ?? null } : null;
+      const { direction } = row;
+      const payeeKey = readPayee(bankText(row)).key;
+      const picked = context.choices.find((c) => c.direction === direction && c.payeeKey === payeeKey)?.mode ?? null;
+      // Under the owner's choice, and once a row is saved, the rule that sorted it is the stored one.
+      const rule = result && result.by !== "owner" ? result.by : stagingSortedBy(row.staging_meta);
+      return {
+        ...row,
+        sorted,
+        payeeKey,
+        /** How the payee is treated now. Null when remembering it would not change this row. */
+        mode: payeeKey === null || beatsPayee(rule) ? null : payeeMode({ direction, payeeKey, picked }, context.ai),
+        group: reviewGroup({ review_status: row.review_status, sorted }),
+      };
+    });
+
+    const ai = { on: context.ai.on, ready: aiReady(), newPayees: newPayees.length };
+    return NextResponse.json({ batch, transactions, categories, holdings, closedMonths, ai });
+  } catch (e) {
+    return lookupFailed(e);
   }
-
-  const { data: categories } = await supabase
-    .from("categories")
-    .select("id, name, is_expense")
-    .eq("user_id", user.id)
-    .order("name", { ascending: true });
-
-  return NextResponse.json({ batch, transactions: txs ?? [], categories: categories ?? [] });
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: string }> }) {
@@ -113,34 +175,104 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
     });
   }
 
-  const updated: unknown[] = [];
+  // Only waiting rows can change. Checked for the whole request first, so it is all or nothing.
+  const ids = parsed.data.map((item) => item.id);
+  let rowById: Map<string, WaitingRow>;
+  try {
+    // Not looked up by id: an upload can have more rows than fit in the address of a request.
+    const rows = await allRows((first, last) =>
+      supabase
+        .from("imported_transactions")
+        .select("id, staging_meta, narration_raw, description_raw, resolution_type, resolved_category_name, holding_id")
+        .eq("batch_id", parsedId.data)
+        .eq("user_id", user.id)
+        .eq("review_status", "pending")
+        .order("id", { ascending: true })
+        .range(first, last),
+    );
+    rowById = new Map(rows.map((r) => [r.id, r]));
+  } catch (e) {
+    return lookupFailed(e);
+  }
+  const notEditable = (missing: string[]) =>
+    apiError("Some rows can no longer be changed. Reload and try again.", 409, {
+      code: "row_not_editable",
+      details: { ids: missing },
+    });
+  const missing = ids.filter((id) => !rowById.has(id));
+  if (missing.length) {
+    return notEditable(missing);
+  }
 
+  // The owner's categories and holdings. Also checked for the whole request before anything is written.
+  let categories: { name: string; is_expense: boolean }[];
+  let holdingIds: Set<string>;
+  try {
+    categories = await loadCategories(supabase, user.id);
+    holdingIds = new Set((await loadHoldingRows(supabase, user.id)).map((h) => h.id));
+  } catch (e) {
+    return lookupFailed(e);
+  }
+
+  const patches: { id: string; patch: ImportedTxnUpdate }[] = [];
   for (const item of parsed.data) {
-    const { data: row } = await supabase
-      .from("imported_transactions")
-      .select("staging_meta")
-      .eq("id", item.id)
-      .eq("batch_id", parsedId.data)
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const row = rowById.get(item.id)!;
+    const wanted = item.resolved_type === "expense" ? item.resolved_category : null;
+    const category = wanted === null ? null : categories.find((c) => c.is_expense && sameName(c.name, wanted));
+    if (category === undefined) {
+      return badRequest(`You do not have a category called "${wanted}".`, {
+        code: "unknown_category",
+        details: { ids: [item.id] },
+      });
+    }
+    const holdingId = item.resolved_type === "investment_debit" ? item.holding_id : null;
+    if (holdingId !== null && !holdingIds.has(holdingId)) {
+      return badRequest("This holding is no longer there. Reload and choose another.", {
+        code: "unknown_holding",
+        details: { ids: [item.id] },
+      });
+    }
+    const sameAnswer =
+      row.resolution_type === item.resolved_type &&
+      (row.resolved_category_name ?? null) === (category?.name ?? null) &&
+      (row.holding_id ?? null) === holdingId;
+    patches.push({
+      id: item.id,
+      patch: {
+        resolution_type: item.resolved_type,
+        resolved_category_name: category?.name ?? null,
+        holding_id: holdingId,
+        payee_key: readPayee(bankText(row)).key,
+        staging_meta: mergeChoice(row.staging_meta, {
+          chosen: item.chosen,
+          remember: item.remember && item.resolved_type !== "salary_credit",
+          mode: item.mode,
+          sortedBy: item.sorted_by,
+          sameAnswer,
+        }),
+      },
+    });
+  }
 
-    if (!row) continue;
-
-    const patch: ImportedTxnUpdate = { staging_meta: mergeFundName(row.staging_meta, item.fund_name) };
-    if (item.review_status !== undefined) patch.review_status = item.review_status;
-    if (item.resolved_type !== undefined) patch.resolution_type = item.resolved_type;
-    if (item.resolved_category !== undefined) patch.resolved_category_name = item.resolved_category;
-
+  const updated: unknown[] = [];
+  for (const { id, patch } of patches) {
     const { data: up, error } = await supabase
       .from("imported_transactions")
       .update(patch)
-      .eq("id", item.id)
+      .eq("id", id)
       .eq("batch_id", parsedId.data)
       .eq("user_id", user.id)
+      .eq("review_status", "pending")
       .select("*")
       .maybeSingle();
 
-    if (!error && up) updated.push(up);
+    if (error) {
+      return serverError(error.message, { code: "tx_update_failed" });
+    }
+    if (!up) {
+      return notEditable([id]); // saved by another tab a moment ago
+    }
+    updated.push(up);
   }
 
   return NextResponse.json({ transactions: updated });
@@ -162,13 +294,8 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ batchId: st
   }
 
   try {
-    const result = await deleteStatementImportBatch(supabase, { userId: user.id, batchId: parsedId.data });
-    return NextResponse.json(result);
+    return undoResponse(await deleteStatementImportBatch(supabase, parsedId.data));
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "Delete failed";
-    if (msg.includes("7 days")) {
-      return badRequest(msg, { code: "undo_window_expired" });
-    }
-    return serverError(msg, { code: "delete_failed" });
+    return serverError(e instanceof Error ? e.message : "Delete failed", { code: "delete_failed" });
   }
 }

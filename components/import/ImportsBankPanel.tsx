@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { StatementUpload } from "@/components/import/StatementUpload";
 import { ImportReviewDrawer } from "@/components/import/ImportReviewDrawer";
 
-export function ImportsBankPanel({ defaultMonth }: { defaultMonth: string }) {
+export function ImportsBankPanel() {
   const router = useRouter();
   const [reviewBatchId, setReviewBatchId] = useState<string | null>(null);
 
@@ -17,12 +17,7 @@ export function ImportsBankPanel({ defaultMonth }: { defaultMonth: string }) {
         <CardDescription className="text-xs">HDFC XLS / XLSX / CSV (v1). PDF is not supported yet.</CardDescription>
       </CardHeader>
       <CardContent>
-        <StatementUpload
-          defaultMonth={defaultMonth}
-          onUploaded={(id) => {
-            setReviewBatchId(id);
-          }}
-        />
+        <StatementUpload onReview={setReviewBatchId} />
       </CardContent>
       <ImportReviewDrawer
         batchId={reviewBatchId}

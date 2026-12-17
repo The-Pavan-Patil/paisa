@@ -1,91 +1,73 @@
-import { createHash } from "crypto";
+import { closedMonthFromError } from "@/lib/domain/monthLock";
 import type { DbClient } from "@/types/supabase";
 
-/** Dedup key: same file uploaded twice must match prior rows. */
-export function buildImportDedupKey(txnDate: string, amountPaise: number, direction: string, narrationRaw: string): string {
-  const prefix = narrationRaw.slice(0, 60);
-  return `${txnDate}|${amountPaise}|${direction}|${prefix}`;
-}
-
-export function upstreamTxnId(batchId: string, rowIndex: number, narrationRaw: string, txnDate: string, amountPaise: number): string {
-  const h = createHash("sha256");
-  h.update(`${batchId}|${rowIndex}|${txnDate}|${amountPaise}|${narrationRaw.slice(0, 120)}`);
-  return h.digest("hex").slice(0, 40);
-}
-
-/** When processing multiple salary credits in one commit, only the first may use `monthly_salary` if none existed at batch start. */
-export function salaryUsesMonthlySalarySlot(params: {
-  monthlySalaryExistedBeforeCommit: boolean;
-  salarySlotAlreadyFilledThisCommit: boolean;
-}): boolean {
-  if (params.monthlySalaryExistedBeforeCommit) return false;
-  return !params.salarySlotAlreadyFilledThisCommit;
-}
-
-export type CommitOutcome = {
-  committed: number;
-  skipped: number;
-  requiresFundNameFor: string[];
-  salaryReroutedToAdditionalCredit: boolean;
-  /** AUDIT M2: ids passed in that the RPC never saw (RLS, deleted, wrong batch). */
-  requestedButNotFound: string[];
+/** `extra_credit`: the row is not the salary. */
+export type SalaryChoice = "keep" | "use_statement" | "extra_credit";
+/** `movedPaise`: an earlier row was this month's salary until now, and became extra credit. */
+export type SalaryResult = {
+  month: string;
+  outcome: "set" | "confirmed" | "kept" | "updated" | "extra_credit";
+  movedPaise?: number;
 };
 
-type CommitRpcResult = {
-  committed: number;
-  skipped: number;
-  requires_fund_name_for: string[] | null;
-  salary_rerouted_to_additional_credit: boolean;
-  requested_but_not_found: string[] | null;
-};
+export type CommitOutcome =
+  | {
+      status: "saved";
+      saved: number;
+      leftOut: number;
+      waiting: number;
+      salary: SalaryResult[];
+    }
+  | {
+      status: "salary_choice_needed";
+      rows: { id: string; month: string; currentPaise: number; statementPaise: number }[];
+    }
+  | { status: "category_needed"; ids: string[] }
+  | { status: "holding_needed"; ids: string[] }
+  | { status: "month_closed"; months: string[] }
+  | { status: "rows_not_found"; ids: string[] };
 
 /**
- * Delegates to the `commit_statement_import_batch` Postgres function so the
- * entire batch commit runs in one transaction (audit C2). On any per-row error
- * the function rolls back -- no half-committed batches, no ghost ledger rows,
- * no double-write on retry.
+ * Saves reviewed rows through the `commit_statement_import_batch` function, in one transaction. Any
+ * status other than `saved` means nothing was written. `salaryChoices` is keyed by row id.
  */
 export async function commitStatementImportBatch(
   supabase: DbClient,
-  params: {
-    userId: string;
-    batchId: string;
-    batchMonth: string;
-    transactionIds: string[];
-  },
+  p: { batchId: string; transactionIds: string[]; salaryChoices?: Record<string, SalaryChoice> },
 ): Promise<CommitOutcome> {
-  const { data, error } = await (
-    supabase as unknown as {
-      rpc: (
-        fn: string,
-        args: Record<string, unknown>,
-      ) => Promise<{ data: CommitRpcResult | null; error: { message: string } | null }>;
-    }
-  ).rpc("commit_statement_import_batch", {
-    p_user_id: params.userId,
-    p_batch_id: params.batchId,
-    p_batch_month: params.batchMonth,
-    p_ids: params.transactionIds,
+  const { data, error } = await supabase.rpc("commit_statement_import_batch", {
+    p_batch_id: p.batchId,
+    p_ids: p.transactionIds,
+    p_salary_choices: p.salaryChoices ?? {},
   });
 
-  if (error) {
-    throw new Error(error.message);
-  }
-  if (!data) {
-    return {
-      committed: 0,
-      skipped: 0,
-      requiresFundNameFor: [],
-      salaryReroutedToAdditionalCredit: false,
-      requestedButNotFound: [],
-    };
+  if (error || !data) {
+    // The month was closed between the function's own check and the write. The trigger refused it.
+    const closed = closedMonthFromError(error);
+    if (closed) return { status: "month_closed", months: [closed] };
+    throw new Error(error?.message ?? "Save failed");
   }
 
-  return {
-    committed: data.committed ?? 0,
-    skipped: data.skipped ?? 0,
-    requiresFundNameFor: data.requires_fund_name_for ?? [],
-    salaryReroutedToAdditionalCredit: !!data.salary_rerouted_to_additional_credit,
-    requestedButNotFound: data.requested_but_not_found ?? [],
-  };
+  switch (data.status) {
+    case "saved":
+      return {
+        status: "saved",
+        saved: data.saved,
+        leftOut: data.left_out,
+        waiting: data.waiting,
+        salary: data.salary.map((s) => ({ month: s.month, outcome: s.outcome, movedPaise: s.moved_paise })),
+      };
+    case "salary_choice_needed":
+      return {
+        status: "salary_choice_needed",
+        rows: data.rows.map((r) => ({
+          id: r.id,
+          month: r.month,
+          currentPaise: r.current_paise,
+          statementPaise: r.statement_paise,
+        })),
+      };
+    default:
+      return data;
+  }
 }

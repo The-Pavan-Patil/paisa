@@ -4,14 +4,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { updateDefaultSalaryTemplate, updateEmployerName, updateUserName } from "@/app/actions/profile";
-import { reopenMonthConfirmedForm } from "@/app/actions/monthLifecycle";
+import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
+import { AiSortingSwitch } from "@/components/settings/AiSortingSwitch";
+import { Payees } from "@/components/settings/Payees";
+import { loadClosedMonths } from "@/lib/domain/monthLock";
+import { aiReady } from "@/lib/integrations/openrouter";
+import { loadPayees } from "@/lib/queries/payees";
 import { monthKeyFromDate } from "@/lib/month";
 import Link from "next/link";
 import type { Database } from "@/types/database";
 
 type ProfileRow = Pick<
   Database["public"]["Tables"]["profiles"]["Row"],
-  "id" | "email" | "full_name" | "employer_name" | "default_salary_paise"
+  "id" | "email" | "full_name" | "employer_name" | "default_salary_paise" | "ai_sorting"
 >;
 
 export default async function SettingsPage() {
@@ -21,11 +26,15 @@ export default async function SettingsPage() {
   }
   const supabase = await getSupabaseServer();
 
-  const { data: profileRaw } = await supabase
-    .from("profiles")
-    .select("id, email, full_name, employer_name, default_salary_paise")
-    .eq("id", user.id)
-    .maybeSingle();
+  const [{ data: profileRaw }, closedMonths, payees] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("id, email, full_name, employer_name, default_salary_paise, ai_sorting")
+      .eq("id", user.id)
+      .maybeSingle(),
+    loadClosedMonths(supabase, user.id),
+    loadPayees(supabase, user.id),
+  ]);
   const profile = profileRaw as ProfileRow | null;
 
   return (
@@ -49,7 +58,12 @@ export default async function SettingsPage() {
                 name="user_name"
                 placeholder="How you appear in the app"
                 defaultValue={profile?.full_name ?? ""}
+                aria-describedby="user_name_about"
               />
+              <p id="user_name_about" className="text-zinc-500">
+                Use your full name, as the bank has it. Paisa then knows transfers between your own accounts, and never
+                sends your name to AI.
+              </p>
             </div>
             <SubmitButton size="sm" variant="outline" pendingLabel="Saving…">
               Save user name
@@ -78,6 +92,16 @@ export default async function SettingsPage() {
             </SubmitButton>
             <p className="text-xs text-zinc-500">Used to classify NEFT / IMPS / UPI credits as salary when the text matches.</p>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Payees</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <AiSortingSwitch on={profile?.ai_sorting ?? false} ready={aiReady()} />
+          <Payees payees={payees} />
         </CardContent>
       </Card>
 
@@ -135,20 +159,10 @@ export default async function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Danger zone</CardTitle>
+          <CardTitle>Reopen a month</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2 text-xs text-zinc-700">
-          <p>Reopening a month deletes carry-forward for that origin and removes the month lock.</p>
-          <form action={reopenMonthConfirmedForm} className="space-y-2">
-            <Label htmlFor="reopenMonth">Month (YYYY-MM)</Label>
-            <Input id="reopenMonth" name="month" defaultValue={monthKeyFromDate(new Date())} required />
-            <SubmitButton size="sm" variant="outline" pendingLabel="Reopening…">
-              Reopen month (confirm)
-            </SubmitButton>
-          </form>
-          <p className="text-xs text-zinc-500">
-            For a safer flow, call `GET /api/months/[month]/reopen?preview=1` before POSTing with confirm.
-          </p>
+        <CardContent>
+          <ReopenMonthPanel closedMonths={closedMonths} />
         </CardContent>
       </Card>
     </div>

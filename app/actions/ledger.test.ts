@@ -12,7 +12,7 @@ const stubs = vi.hoisted(() => {
     from,
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u1" } } }) },
   };
-  return { insert, upsert, from, supabase };
+  return { insert, upsert, from, supabase, closeMonth: vi.fn() };
 });
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -23,7 +23,17 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
 
-import { addCredit, addExpense, addInvestment, upsertSalary } from "./ledger";
+vi.mock("@/lib/domain/month", () => ({ closeMonth: stubs.closeMonth }));
+
+import {
+  addCredit,
+  addExpense,
+  submitCloseMonthForm,
+  submitCreditForm,
+  submitExpenseForm,
+  submitSalaryForm,
+  upsertSalary,
+} from "./ledger";
 
 beforeEach(() => {
   stubs.insert.mockClear();
@@ -86,18 +96,52 @@ describe("ledger server actions: input validation (audit H4 + H5)", () => {
       expect(stubs.from).toHaveBeenCalledWith("expense_entries");
     });
   });
+});
 
-  describe("addInvestment", () => {
-    it("rejects an unknown kind", async () => {
-      await expect(
-        addInvestment("2026-05", 5000, "crypto" as never, "Coinbase"),
-      ).rejects.toThrow();
-      expect(stubs.from).not.toHaveBeenCalled();
+describe("ledger server actions: database errors", () => {
+  const writes: [string, () => Promise<void>, "insert" | "upsert"][] = [
+    ["upsertSalary", () => upsertSalary("2026-10", 50000), "upsert"],
+    ["addCredit", () => addCredit("2026-10", 1000, "Refund"), "insert"],
+    ["addExpense", () => addExpense("2026-10", 200, "Coffee", "00000000-0000-0000-0000-000000000001"), "insert"],
+  ];
+
+  for (const [name, write, method] of writes) {
+    it(`${name} says which month is closed`, async () => {
+      stubs[method].mockResolvedValueOnce({ data: null, error: { message: "month_closed:2026-10" } });
+      await expect(write()).rejects.toThrow("October 2026 is closed. Reopen it to make changes.");
     });
 
-    it("accepts a known kind", async () => {
-      await addInvestment("2026-05", 5000, "mutual_fund", "Parag Parikh Flexi Cap");
-      expect(stubs.from).toHaveBeenCalledWith("investment_entries");
+    it(`${name} passes on any other database error`, async () => {
+      stubs[method].mockResolvedValueOnce({ data: null, error: { message: "connection lost" } });
+      await expect(write()).rejects.toThrow("connection lost");
+    });
+  }
+});
+
+// A production build hides the text of a thrown error, so the forms return it instead.
+describe("ledger forms", () => {
+  const form = (fields: Record<string, string>) => {
+    const data = new FormData();
+    for (const [key, value] of Object.entries({ month: "2026-10", rupees: "500", ...fields })) data.set(key, value);
+    return data;
+  };
+  const closed = { data: null, error: { message: "month_closed:2026-10" } };
+  const message = "October 2026 is closed. Reopen it to make changes.";
+
+  it.each([
+    ["salary", submitSalaryForm, {}, "upsert"],
+    ["credit", submitCreditForm, { description: "Refund" }, "insert"],
+    ["expense", submitExpenseForm, { merchant: "Coffee", categoryId: "00000000-0000-0000-0000-000000000001" }, "insert"],
+  ] as const)("%s returns the closed month's message, and nothing after a good save", async (_name, submit, fields, method) => {
+    stubs[method].mockResolvedValueOnce(closed);
+    expect(await submit({ error: null }, form(fields))).toEqual({ error: message });
+    expect(await submit({ error: message }, form(fields))).toEqual({ error: null });
+  });
+
+  it("close month names the later closed month that stops it", async () => {
+    stubs.closeMonth.mockRejectedValueOnce(new Error("month_closed:2026-11"));
+    expect(await submitCloseMonthForm({ error: null }, form({}))).toEqual({
+      error: "November 2026 is closed. Reopen it to make changes.",
     });
   });
 });

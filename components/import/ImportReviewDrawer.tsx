@@ -1,58 +1,125 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAsyncAction } from "@/lib/hooks/use-async-action";
+import { ChevronDown } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { setAiSorting } from "@/app/actions/profile";
+import { InlineAlert } from "@/components/feedback/inline-alert";
+import { ImportReviewRow, type SalaryQuestion, type TxRow } from "@/components/import/ImportReviewRow";
+import type { CategoryRow } from "@/components/import/SortFields";
+import { HoldingSheet } from "@/components/portfolio/HoldingSheet";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { runAskLoop, type AskProgress, type AskRound } from "@/lib/domain/askLoop";
+import { holdingInput, type HoldingRow } from "@/lib/domain/holdings";
+import {
+  AI_SENT_TEXT,
+  aiProgressText,
+  batchPeriodText,
+  reviewCountText,
+  rowsText,
+  saveResultText,
+  statementCheckText,
+} from "@/lib/domain/importMessages";
+import { rowAccess, type ReviewGroup } from "@/lib/domain/importReview";
+import {
+  addEdit,
+  fillAgain,
+  initialState,
+  keepEdits,
+  keepTouched,
+  payeeChoice,
+  reviewCounts,
+  type ReviewRow,
+  type RowState,
+} from "@/lib/domain/reviewEdits";
+import { stagingChoice } from "@/lib/domain/stagingMeta";
+import type { StatementCheck } from "@/lib/domain/statementCheck";
+import type { CommitOutcome, SalaryChoice } from "@/lib/domain/statementImportCommit";
+import { useAsyncAction } from "@/lib/hooks/use-async-action";
 import { paiseToRupees } from "@/lib/money";
-import { stagingFundName, stagingRequiresFund } from "@/lib/domain/stagingMeta";
+import { cn } from "@/lib/utils";
 
-type CategoryRow = { id: string; name: string; is_expense: boolean };
-
-type TxRow = {
-  id: string;
-  txn_date: string;
-  direction: "credit" | "debit";
-  amount_paise: number;
-  normalized_merchant: string | null;
-  description_raw: string | null;
-  narration_raw: string | null;
-  detected_type: string | null;
-  resolution_type: string;
-  review_status: string;
-  resolved_category_name: string | null;
-  staging_meta: Record<string, unknown> | null;
+type Batch = {
+  month: string | null;
+  statement_from: string | null;
+  statement_to: string | null;
+  statement_check: StatementCheck;
 };
 
-const CREDIT_CATEGORIES = ["Salary", "UPI Transfer Received", "IMPS Received", "NEFT Received", "Other Credit"];
+type Review = {
+  batch: Batch;
+  transactions: TxRow[];
+  categories: CategoryRow[];
+  holdings: HoldingRow[];
+  closedMonths: string[];
+  /** `ready` is false without a key. `newPayees` are the ones AI can still be asked about. */
+  ai: { on: boolean; ready: boolean; newPayees: number };
+};
 
-const RESOLUTION_TYPES_CREDIT = ["salary_credit", "additional_credit", "own_transfer", "ignore", "pending"] as const;
-const RESOLUTION_TYPES_DEBIT = ["expense", "investment_debit", "own_transfer", "ignore", "pending"] as const;
+type SheetState = {
+  /** As shown. A row can be older than in `latest`, because answers do not move one the owner touched or is using. */
+  review: Review | null;
+  latest: TxRow[];
+  /** Only rows the owner changed, or that were filled in from one. The rest show what was loaded. */
+  edits: Record<string, RowState>;
+};
 
-function typeBadgeLabel(t: string): string {
-  switch (t) {
-    case "salary_credit":
-      return "SALARY";
-    case "additional_credit":
-      return "CREDIT";
-    case "investment_debit":
-    case "investment":
-      return "INVEST";
-    case "expense":
-      return "EXPENSE";
-    case "own_transfer":
-    case "ignore":
-      return "SKIP";
-    default:
-      return t.toUpperCase().slice(0, 8);
-  }
+type ErrorBody = { error?: { message?: string; code?: string; details?: { rows?: SalaryQuestion[] } } };
+
+const GROUPS: { group: ReviewGroup; title: string; hint: string }[] = [
+  { group: "needs_you", title: "Needs you", hint: "Choose what each row is." },
+  { group: "ready", title: "Ready", hint: "Sorted and ticked. You can still change them." },
+  { group: "left_out", title: "Left out", hint: "Salary already set, own transfers, reversed payments and repeats." },
+];
+
+const openedState = (t: TxRow): RowState | null =>
+  t.sorted && initialState({ group: t.group, sorted: t.sorted }, stagingChoice(t.staging_meta));
+const stateIn = (edits: SheetState["edits"], t: TxRow) => t.sorted && (edits[t.id] ?? openedState(t));
+
+function editableRows({ review, edits }: SheetState): ReviewRow[] {
+  return (review?.transactions ?? []).flatMap((t) => {
+    const state = stateIn(edits, t);
+    if (!t.sorted || !state || rowAccess(t, review?.closedMonths ?? []) !== "editable") return [];
+    const { id, direction, payeeKey, mode, group, sorted } = t;
+    return [{ id, direction, payeeKey, mode, group, sorted, state }];
+  });
 }
+
+/**
+ * What answers may not move: the row with the focus, or every row while a list is open. The list hangs on its row,
+ * so it would slide away under the pointer. It is not inside the row, so its button tells.
+ */
+function rowInUse(): string | "every row" | undefined {
+  if (document.querySelector('li[data-row] [aria-expanded="true"]')) return "every row";
+  return document.activeElement?.closest<HTMLElement>("li[data-row]")?.dataset.row;
+}
+
+/** Shows every row as last loaded, except those the owner touched or is using. */
+function showLatest(sheet: SheetState, inUse: string | undefined): SheetState {
+  const { review, latest, edits } = sheet;
+  if (!review || inUse === "every row") return sheet;
+  const used = review.transactions.find((t) => t.id === inUse);
+  const state = used && stateIn(edits, used);
+  const touched = used && state ? { ...edits, [used.id]: state } : edits;
+  return { ...sheet, review: { ...review, transactions: keepTouched(review.transactions, latest, touched) } };
+}
+
+/** A row that answers may move waits until it is left, and a little longer: a click must end where it began. */
+const MOVE_AFTER_MS = 300;
+
+/** Ends at once when the sheet closes. */
+const wait = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", stop, { once: true });
+  });
+
+type ReviewProps = { batchId: string; onClose: () => void; onCommitted?: () => void };
 
 export function ImportReviewDrawer({
   batchId,
@@ -65,363 +132,385 @@ export function ImportReviewDrawer({
   onOpenChange: (open: boolean) => void;
   onCommitted?: () => void;
 }) {
-  const [tab, setTab] = useState<"credits" | "expenses">("credits");
-  const [batchMonth, setBatchMonth] = useState<string | null>(null);
-  const [batchStatus, setBatchStatus] = useState<string | null>(null);
-  const [txs, setTxs] = useState<TxRow[]>([]);
-  const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [rowState, setRowState] = useState<
-    Record<string, { checked: boolean; type: string; category: string; fundName: string }>
-  >({});
-
-  const load = useCallback(async () => {
-    if (!batchId) return;
-    const res = await fetch(`/api/import/batches/${batchId}`);
-    const json = (await res.json()) as {
-      batch?: { month: string | null; status?: string };
-      transactions?: TxRow[];
-      categories?: CategoryRow[];
-    };
-    if (!res.ok) return;
-    setBatchMonth(json.batch?.month ?? null);
-    setBatchStatus(json.batch?.status ?? null);
-    const list = json.transactions ?? [];
-    setTxs(list);
-    setCategories(json.categories ?? []);
-    const next: Record<string, { checked: boolean; type: string; category: string; fundName: string }> = {};
-    for (const t of list) {
-      const meta = t.staging_meta;
-      const fund = stagingFundName(meta) ?? "";
-      next[t.id] = {
-        checked: t.review_status === "pending",
-        type: t.resolution_type || "pending",
-        category: t.resolved_category_name ?? t.detected_type ?? "Other",
-        fundName: fund,
-      };
-    }
-    setRowState(next);
-  }, [batchId]);
-
-  const { run: runLoad, pending: loadPending } = useAsyncAction(load);
-
-  useEffect(() => {
-    if (open && batchId) void runLoad();
-  }, [open, batchId, runLoad]);
-
-  const credits = useMemo(() => txs.filter((t) => t.direction === "credit"), [txs]);
-  const expenses = useMemo(() => txs.filter((t) => t.direction === "debit"), [txs]);
-
-  const visible = tab === "credits" ? credits : expenses;
-
-  const monthLabel = useMemo(() => {
-    if (!batchMonth) return "";
-    const d = new Date(`${batchMonth}T12:00:00Z`);
-    return d.toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
-  }, [batchMonth]);
-
-  const summaryLine = useMemo(() => {
-    const c = txs.filter((t) => t.direction === "credit" && t.review_status !== "duplicate").length;
-    const e = txs.filter((t) => t.direction === "debit" && t.review_status !== "duplicate").length;
-    const inv = txs.filter((t) => rowState[t.id]?.type === "investment_debit").length;
-    const dup = txs.filter((t) => t.review_status === "duplicate").length;
-    return `${c} credits · ${e} expenses · ${inv} investments · ${dup} duplicates skipped`;
-  }, [txs, rowState]);
-
-  const { run: importSelected, pending: commitPending } = useAsyncAction(async () => {
-    if (!batchId) return;
-    const selectedIds = txs.filter((t) => rowState[t.id]?.checked && t.review_status !== "duplicate").map((t) => t.id);
-    if (!selectedIds.length) {
-      toast.error("Select at least one transaction");
-      return;
-    }
-
-    const patchBody = selectedIds.map((id) => {
-      const st = rowState[id]!;
-      const row = txs.find((t) => t.id === id)!;
-      const meta = row.staging_meta;
-      const requires = stagingRequiresFund(meta);
-      return {
-        id,
-        review_status: "pending" as const,
-        resolved_type: st.type,
-        resolved_category: st.type === "expense" || st.type === "salary_credit" || st.type === "additional_credit" ? st.category : null,
-        fund_name: requires || st.type === "investment_debit" ? st.fundName : undefined,
-      };
-    });
-
-    for (const p of patchBody) {
-      const st = rowState[p.id]!;
-      if (st.type === "investment_debit" && stagingRequiresFund(txs.find((x) => x.id === p.id)?.staging_meta ?? null)) {
-        if (!st.fundName.trim()) {
-          toast.error("Fund name is required for SIP / ACH rows");
-          return;
-        }
-      }
-    }
-
-    const patchRes = await fetch(`/api/import/batches/${batchId}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patchBody),
-    });
-    if (!patchRes.ok) {
-      const j = (await patchRes.json()) as { error?: { message?: string } };
-      toast.error(j.error?.message ?? "Update failed");
-      return;
-    }
-
-    const commit = async (confirmSalaryReroute: boolean) =>
-      fetch(`/api/import/batches/${batchId}/commit`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ transactionIds: selectedIds, confirmSalaryReroute }),
-      });
-
-    let commitRes = await commit(false);
-    let commitJson = (await commitRes.json()) as {
-      committed?: number;
-      requiresFundNameFor?: string[];
-      salaryReroutedToAdditionalCredit?: boolean;
-      salaryWillBeReroutedFor?: string[];
-      error?: { message?: string; code?: string };
-    };
-
-    // AUDIT M3: the server flags a pending reroute with code='salary_reroute_pending'.
-    // Ask the user to confirm, then retry with confirmSalaryReroute=true.
-    if (commitRes.status === 409 && commitJson.error?.code === "salary_reroute_pending") {
-      const msg = commitJson.error.message ?? "A salary will be rerouted. Continue?";
-      if (!confirm(`${msg}\n\nProceed?`)) {
-        toast("Commit cancelled");
-        return;
-      }
-      commitRes = await commit(true);
-      commitJson = (await commitRes.json()) as typeof commitJson;
-    }
-
-    if (!commitRes.ok) {
-      if (commitJson.requiresFundNameFor?.length) {
-        toast.error("Enter fund names for highlighted investment rows");
-        return;
-      }
-      toast.error(commitJson.error?.message ?? "Commit failed");
-      return;
-    }
-
-    const n = commitJson.committed ?? 0;
-    toast.success(`${n} transaction${n === 1 ? "" : "s"} imported`);
-    if (commitJson.salaryReroutedToAdditionalCredit) {
-      toast("A salary was already set for this month. An amount was added as Additional Credit instead. Review if needed.");
-    }
-    onOpenChange(false);
-    onCommitted?.();
-  });
-
-  const loading = loadPending || commitPending;
-
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="max-w-full sm:max-w-xl">
-        <SheetHeader>
-          <SheetTitle>
-            Import Review — {monthLabel || "—"} · {txs.length} transactions
-          </SheetTitle>
-        </SheetHeader>
-
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-2">
-          {loading && txs.length === 0 ? (
-            <p className="text-xs text-zinc-500">Loading…</p>
-          ) : (
-            <Tabs value={tab} onValueChange={(v) => setTab(v as "credits" | "expenses")} className="flex min-h-0 flex-1 flex-col">
-              <TabsList className="w-full justify-start">
-                <TabsTrigger value="credits" className="text-xs">
-                  Credits
-                </TabsTrigger>
-                <TabsTrigger value="expenses" className="text-xs">
-                  Expenses
-                </TabsTrigger>
-              </TabsList>
-
-              <TabsContent value={tab} className="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
-                <div className="space-y-3">
-                  {visible.map((t) => {
-                    const st = rowState[t.id];
-                    const dup = t.review_status === "duplicate";
-                    const ro = batchStatus === "committed";
-                    const meta = t.staging_meta;
-                    const needsFund = (t.resolution_type === "investment_debit" || rowState[t.id]?.type === "investment_debit") && stagingRequiresFund(meta);
-
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn(
-                          "space-y-2 rounded-md border border-zinc-200 p-3 text-xs",
-                          dup && "border-zinc-100 bg-zinc-50 opacity-60",
-                          ro && "opacity-80",
-                        )}
-                      >
-                        <div className="flex items-start gap-2">
-                          <input
-                            type="checkbox"
-                            className="mt-1"
-                            checked={st?.checked ?? false}
-                            disabled={dup || ro}
-                            onChange={(e) =>
-                              setRowState((prev) => {
-                                const cur = prev[t.id] ?? {
-                                  checked: t.review_status === "pending",
-                                  type: t.resolution_type,
-                                  category: t.resolved_category_name ?? "Other",
-                                  fundName: stagingFundName(t.staging_meta) ?? "",
-                                };
-                                return { ...prev, [t.id]: { ...cur, checked: e.target.checked } };
-                              })
-                            }
-                          />
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-zinc-600">{t.txn_date}</span>
-                              <Badge variant="muted" className="text-[10px]">
-                                {typeBadgeLabel(st?.type ?? t.resolution_type)}
-                              </Badge>
-                              {dup ? (
-                                <Badge variant="muted" className="text-[10px] text-zinc-500">
-                                  Already imported
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <div className="font-medium text-zinc-900">{t.normalized_merchant ?? t.description_raw ?? "—"}</div>
-                            <div
-                              className={cn(
-                                "text-sm font-semibold",
-                                t.direction === "credit" ? "text-emerald-700" : "text-red-700",
-                              )}
-                            >
-                              {t.direction === "credit" ? "+" : "−"}
-                              {paiseToRupees(t.amount_paise).toLocaleString("en-IN", {
-                                style: "currency",
-                                currency: "INR",
-                                maximumFractionDigits: 2,
-                              })}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          <div className="space-y-1">
-                            <div className="text-xs text-zinc-500">Type</div>
-                            <Select
-                              value={st?.type ?? "pending"}
-                              disabled={dup || ro}
-                              onValueChange={(v) =>
-                                setRowState((prev) => {
-                                  const cur = prev[t.id] ?? {
-                                    checked: t.review_status === "pending",
-                                    type: t.resolution_type,
-                                    category: t.resolved_category_name ?? "Other",
-                                    fundName: stagingFundName(t.staging_meta) ?? "",
-                                  };
-                                  return { ...prev, [t.id]: { ...cur, type: v } };
-                                })
-                              }
-                            >
-                              <SelectTrigger className="h-8 text-xs">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {(t.direction === "credit" ? RESOLUTION_TYPES_CREDIT : RESOLUTION_TYPES_DEBIT).map((opt) => (
-                                  <SelectItem key={opt} value={opt} className="text-xs">
-                                    {opt}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-1">
-                            <div className="text-xs text-zinc-500">Category</div>
-                            <Select
-                              value={st?.category ?? "Other"}
-                              disabled={dup || ro || st?.type === "investment_debit" || st?.type === "own_transfer" || st?.type === "ignore"}
-                              onValueChange={(v) =>
-                                setRowState((prev) => {
-                                  const cur = prev[t.id] ?? {
-                                    checked: t.review_status === "pending",
-                                    type: t.resolution_type,
-                                    category: t.resolved_category_name ?? "Other",
-                                    fundName: stagingFundName(t.staging_meta) ?? "",
-                                  };
-                                  return { ...prev, [t.id]: { ...cur, category: v } };
-                                })
-                              }
-                            >
-                              <SelectTrigger className="h-8 text-xs">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {t.direction === "debit"
-                                  ? categories
-                                      .filter((c) => c.is_expense)
-                                      .map((c) => (
-                                        <SelectItem key={c.id} value={c.name} className="text-xs">
-                                          {c.name}
-                                        </SelectItem>
-                                      ))
-                                  : CREDIT_CATEGORIES.map((c) => (
-                                      <SelectItem key={c} value={c} className="text-xs">
-                                        {c}
-                                      </SelectItem>
-                                    ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-
-                        {(needsFund || st?.type === "investment_debit") && !dup && !ro ? (
-                          <div className="space-y-1">
-                            <div className="text-xs text-zinc-500">Fund name?</div>
-                            <Input
-                              placeholder="e.g. Parag Parikh Flexi Cap"
-                              value={st?.fundName ?? ""}
-                              onChange={(e) =>
-                                setRowState((prev) => {
-                                  const cur = prev[t.id] ?? {
-                                    checked: t.review_status === "pending",
-                                    type: t.resolution_type,
-                                    category: t.resolved_category_name ?? "Other",
-                                    fundName: stagingFundName(t.staging_meta) ?? "",
-                                  };
-                                  return { ...prev, [t.id]: { ...cur, fundName: e.target.value } };
-                                })
-                              }
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </TabsContent>
-            </Tabs>
-          )}
-        </div>
-
-        <SheetFooter className="gap-2">
-          <div className="w-full text-xs text-zinc-600">{summaryLine}</div>
-          <div className="flex w-full flex-wrap gap-2">
-            {batchStatus !== "committed" ? (
-              <Button type="button" size="sm" className="flex-1" onClick={() => void importSelected()} disabled={loading}>
-                {commitPending ? "Importing…" : "Import Selected"}
-              </Button>
-            ) : (
-              <p className="w-full text-xs text-zinc-500">This batch is already committed. Use Undo from the imports list (within 7 days) to reverse.</p>
-            )}
-            <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
-              Cancel
-            </Button>
-          </div>
-        </SheetFooter>
+      <SheetContent side="right" className="max-w-full sm:max-w-xl" aria-describedby={undefined}>
+        {/* Keyed, so one upload's edits never show up in another's sheet. */}
+        {batchId ? (
+          <ReviewSheet key={batchId} batchId={batchId} onClose={() => onOpenChange(false)} onCommitted={onCommitted} />
+        ) : null}
       </SheetContent>
     </Sheet>
+  );
+}
+
+function GroupSection({
+  title,
+  hint,
+  count,
+  startsOpen,
+  forceOpen,
+  children,
+}: {
+  title: string;
+  hint: string;
+  count: number;
+  startsOpen: boolean;
+  forceOpen: boolean;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const open = forceOpen || (toggled ?? startsOpen);
+  return (
+    <section>
+      <h3>
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 rounded-sm py-1 text-left text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setToggled(!open)}
+        >
+          <ChevronDown className={cn("size-4 shrink-0 transition-transform", !open && "-rotate-90")} />
+          {title} ({count})
+        </button>
+      </h3>
+      <div id={id} hidden={!open} className="space-y-2 pb-2">
+        <p className="text-xs text-zinc-600">{hint}</p>
+        <ul className="divide-y divide-zinc-100 rounded-md border border-zinc-200">{children}</ul>
+      </div>
+    </section>
+  );
+}
+
+function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
+  const [sheet, setSheet] = useState<SheetState>({ review: null, latest: [], edits: {} });
+  const { review, edits } = sheet;
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** How the sorting by AI goes, and what was last said about it. Only a new state is said aloud, not each number. */
+  const [progress, setProgress] = useState<{ now: AskProgress; said: AskProgress } | null>(null);
+  const [questions, setQuestions] = useState<SalaryQuestion[]>([]);
+  const [salaryChoices, setSalaryChoices] = useState<Record<string, SalaryChoice>>({});
+  /** The row a new holding is for. */
+  const [addingFor, setAddingFor] = useState<string | null>(null);
+
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  /** Aborted when the sheet closes. */
+  const untilClosed = useRef(new AbortController());
+  const lastLoad = useRef<Promise<unknown>>(Promise.resolve());
+  const asking = useRef(false);
+
+  const fetchReview = useCallback(
+    async (why: "all" | "answers", signal: AbortSignal): Promise<Review["ai"] | null> => {
+      if (signal.aborted) return null;
+      try {
+        const res = await fetch(`/api/import/batches/${batchId}`, { signal });
+        const json = (await res.json()) as Review & ErrorBody;
+        if (signal.aborted) return null;
+        if (!res.ok) {
+          setLoadError(json.error?.message ?? "Could not load this upload");
+          return null;
+        }
+        setLoadError(null);
+        const inUse = rowInUse();
+        const latest = json.transactions;
+        setSheet((prev) => {
+          if (!prev.review) return { review: json, latest, edits: fillAgain(editableRows({ review: json, latest, edits: {} })) };
+          if (why === "all") return { review: json, latest, edits: keepEdits(prev.edits, latest) };
+          return showLatest({ ...prev, latest, review: { ...json, transactions: prev.review.transactions } }, inUse);
+        });
+        return json.ai;
+      } catch {
+        if (!signal.aborted) setLoadError("Could not load this upload. Check your connection and try again.");
+        return null;
+      }
+    },
+    [batchId],
+  );
+
+  /** One after the other, so an older answer from the server never replaces a newer one. */
+  const load = useCallback(
+    (why: "all" | "answers" = "all") => {
+      const { signal } = untilClosed.current;
+      const loaded = lastLoad.current.then(() => fetchReview(why, signal));
+      lastLoad.current = loaded;
+      return loaded;
+    },
+    [fetchReview],
+  );
+
+  const askAboutNewPayees = useCallback(
+    async (ai: Review["ai"] | null) => {
+      const { signal } = untilClosed.current;
+      if (!ai?.on || !ai.ready || !ai.newPayees || signal.aborted || asking.current) return;
+      const onProgress = (now: AskProgress) =>
+        setProgress((prev) => ({ now, said: prev?.said.state === now.state ? prev.said : now }));
+      asking.current = true;
+      onProgress({ state: "working", left: ai.newPayees });
+      try {
+        await runAskLoop({
+          ask: async (skip) => {
+            const res = await fetch(`/api/import/batches/${batchId}/ask`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ skip }),
+              signal,
+            });
+            if (!res.ok) throw new Error(`Asking failed with ${res.status}`);
+            return (await res.json()) as AskRound;
+          },
+          onAnswers: async () => void (await load("answers")),
+          // With 0 left it stopped before any round was counted.
+          onProgress: (p) => onProgress(p.state === "stopped" ? { ...p, left: p.left || ai.newPayees } : p),
+          wait: (ms) => wait(ms, signal),
+          signal,
+        });
+      } finally {
+        asking.current = false;
+      }
+    },
+    [batchId, load],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    untilClosed.current = controller;
+    void load().then(askAboutNewPayees);
+    return () => controller.abort();
+  }, [load, askAboutNewPayees]);
+
+  const { run: turnOn, pending: turningOn } = useAsyncAction(async () => {
+    const { signal } = untilClosed.current;
+    const ok = await setAiSorting(true).then(
+      (result) => result.ok,
+      () => false,
+    );
+    if (signal.aborted) return;
+    if (!ok) {
+      toast.error("Could not turn on AI sorting. Check your connection and try again.");
+      return;
+    }
+    const ai = await load();
+    // The button is gone, so the keyboard would start again from the top.
+    if (ai?.on) statusRef.current?.focus();
+    void askAboutNewPayees(ai);
+  });
+
+  const txs = review?.transactions ?? [];
+  const holdings = review?.holdings ?? [];
+  const accessOf = (t: TxRow) => rowAccess(t, review?.closedMonths ?? []);
+  const stateOf = (t: TxRow) => stateIn(edits, t);
+  const editable = editableRows(sheet);
+  const ticked = editable.filter((r) => r.state.checked);
+
+  const change = (id: string, next: Partial<RowState>) =>
+    setSheet((prev) => showLatest({ ...prev, edits: addEdit(prev.edits, editableRows(prev), id, next) }, id));
+
+  const onLeaveControl = () => {
+    const { signal } = untilClosed.current;
+    setTimeout(() => {
+      if (signal.aborted) return;
+      const inUse = rowInUse();
+      setSheet((prev) => showLatest(prev, inUse));
+    }, MOVE_AFTER_MS);
+  };
+
+  const questionFor = (t: TxRow) =>
+    stateOf(t)?.type === "salary_credit" ? questions.find((q) => q.id === t.id) : undefined;
+
+  const { run: save, pending: saving } = useAsyncAction(async (answers: Record<string, SalaryChoice>) => {
+    if (!ticked.length) {
+      toast.error("Tick at least one row");
+      return;
+    }
+
+    const { signal } = untilClosed.current;
+    try {
+      const patchRes = await fetch(`/api/import/batches/${batchId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          ticked.map((r) => ({
+            id: r.id,
+            resolved_type: r.state.type,
+            resolved_category: r.state.category,
+            holding_id: r.state.holdingId,
+            chosen: r.state.chosen,
+            ...payeeChoice(r),
+            sorted_by: r.sorted.by,
+          })),
+        ),
+      });
+      if (!patchRes.ok) {
+        const json = (await patchRes.json()) as ErrorBody;
+        toast.error(json.error?.message ?? "Save failed");
+        await load();
+        return;
+      }
+
+      const res = await fetch(`/api/import/batches/${batchId}/commit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ transactionIds: ticked.map((r) => r.id), salaryChoices: answers }),
+      });
+      if (!res.ok) {
+        const json = (await res.json()) as ErrorBody;
+        if (json.error?.code === "salary_choice_needed") {
+          setQuestions(json.error.details?.rows ?? []);
+          toast("Nothing is saved yet. Choose which salary to keep.");
+          return;
+        }
+        toast.error(json.error?.message ?? "Save failed");
+        await load();
+        return;
+      }
+
+      toast.success(saveResultText((await res.json()) as Extract<CommitOutcome, { status: "saved" }>));
+      // Closed already, and perhaps another upload is open now.
+      if (!signal.aborted) onClose();
+      onCommitted?.();
+    } catch {
+      toast.error("Save failed. Check your connection and try again. Rows already saved are not added twice.");
+    }
+  });
+
+  const { run: updateSip, pending: updatingSip } = useAsyncAction(async (t: TxRow) => {
+    const holding = holdings.find((h) => h.id === t.sorted?.holdingId);
+    if (!holding) return;
+    try {
+      const res = await fetch(`/api/holdings/${holding.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...holdingInput(holding), sipAmount: paiseToRupees(t.amount_paise) }),
+      });
+      if (!res.ok) {
+        const json = (await res.json()) as ErrorBody;
+        toast.error(json.error?.message ?? "Could not update the SIP");
+        return;
+      }
+      await load();
+      // The button is gone and the row may have moved, so the keyboard would start again from the top.
+      requestAnimationFrame(() => document.getElementById(`save-${t.id}`)?.focus());
+    } catch {
+      toast.error("Could not update the SIP. Check your connection and try again.");
+    }
+  });
+
+  const answer = (rowId: string, choice: SalaryChoice) => {
+    const next = { ...salaryChoices, [rowId]: choice };
+    setSalaryChoices(next);
+    setQuestions((prev) => prev.filter((q) => q.id !== rowId));
+    const open = txs.some((t) => t.id !== rowId && stateOf(t)?.checked && questionFor(t));
+    if (!open) void save(next);
+  };
+
+  const onHoldingAdded = (holding: HoldingRow) => {
+    setSheet((prev) => ({
+      ...prev,
+      review: prev.review && { ...prev.review, holdings: [...prev.review.holdings, holding] },
+    }));
+    if (addingFor) change(addingFor, { type: "investment_debit", holdingId: holding.id });
+    setAddingFor(null);
+    void load(); // its SIP can match other rows too
+  };
+
+  // Uploads from before the check existed have a month, and no result worth showing.
+  const checkText = review && !review.batch.month ? statementCheckText(review.batch.statement_check) : null;
+  const busy = saving || updatingSip;
+
+  const ai = review?.ai;
+  const noKey: AskProgress | null =
+    ai?.on && !ai.ready && ai.newPayees ? { state: "stopped", left: ai.newPayees } : null;
+  const shown = progress?.now ?? noKey;
+  const said = progress?.said ?? noKey;
+  const progressText = shown && aiProgressText(shown);
+
+  return (
+    <>
+      <SheetHeader className="pr-10">
+        <SheetTitle>
+          {review ? `${batchPeriodText(review.batch)} · ${rowsText(txs.length)}` : "Review statement"}
+        </SheetTitle>
+      </SheetHeader>
+
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pb-2" onBlur={onLeaveControl}>
+        {loadError ? <InlineAlert variant="error">{loadError}</InlineAlert> : null}
+        {checkText ? <InlineAlert variant="warning">{checkText}</InlineAlert> : null}
+        {!review && !loadError ? <p className="text-xs text-zinc-500">Loading…</p> : null}
+        {review && !txs.length ? (
+          <p className="text-xs text-zinc-600">Every row of this file was already in Paisa.</p>
+        ) : null}
+        <p ref={statusRef} role="status" tabIndex={-1} className="sr-only">
+          {said && aiProgressText(said)}
+        </p>
+        {progressText ? (
+          <p aria-hidden className="text-xs text-zinc-600">
+            {progressText}
+          </p>
+        ) : null}
+        {ai && !ai.on && ai.ready && ai.newPayees > 0 ? (
+          <div className="space-y-2 rounded-md border border-zinc-300 bg-zinc-50 p-3 text-xs">
+            <p className="font-medium text-zinc-900">Let AI sort new payees?</p>
+            <p className="text-zinc-600">{AI_SENT_TEXT}</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => void turnOn()}>
+              {turningOn ? "Turning on…" : "Turn on"}
+            </Button>
+          </div>
+        ) : null}
+        {GROUPS.map(({ group, title, hint }) => {
+          const rows = txs.filter((t) => t.group === group);
+          if (!rows.length) return null;
+          const isOpen = (t: TxRow) => accessOf(t) === "editable";
+          return (
+            <GroupSection
+              key={group}
+              title={title}
+              hint={hint}
+              count={rows.length}
+              startsOpen={group !== "left_out"}
+              forceOpen={rows.some(questionFor)}
+            >
+              {[...rows.filter(isOpen), ...rows.filter((t) => !isOpen(t))].map((t) => (
+                <ImportReviewRow
+                  key={t.id}
+                  row={t}
+                  state={stateOf(t)}
+                  access={accessOf(t)}
+                  categories={review?.categories ?? []}
+                  holdings={holdings}
+                  question={questionFor(t)}
+                  disabled={busy}
+                  onChange={(next) => change(t.id, next)}
+                  onAnswer={(choice) => answer(t.id, choice)}
+                  onAddHolding={() => setAddingFor(t.id)}
+                  onUpdateSip={() => void updateSip(t)}
+                />
+              ))}
+            </GroupSection>
+          );
+        })}
+      </div>
+
+      <SheetFooter className="gap-2">
+        {editable.length ? (
+          <div role="status" className="w-full text-xs text-zinc-600">
+            {reviewCountText(reviewCounts(editable))}
+          </div>
+        ) : null}
+        <div className="flex w-full flex-wrap gap-2">
+          {editable.length ? (
+            <Button type="button" size="sm" className="flex-1" onClick={() => void save(salaryChoices)} disabled={busy}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="outline" onClick={onClose} disabled={saving}>
+            Close
+          </Button>
+        </div>
+      </SheetFooter>
+
+      <HoldingSheet open={addingFor !== null} onClose={() => setAddingFor(null)} onSaved={onHoldingAdded} />
+    </>
   );
 }

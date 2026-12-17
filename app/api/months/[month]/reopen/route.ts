@@ -1,8 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { previewReopenImpact, reopenMonth } from "@/lib/domain/month";
 import { monthKeySchema, reopenMonthBodySchema } from "@/lib/validation/schemas";
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
-import { badRequest, unauthorized } from "@/lib/http/error";
+import { badRequest, serverError, unauthorized } from "@/lib/http/error";
 
 export async function GET(req: Request, ctx: { params: Promise<{ month: string }> }) {
   const { month } = await ctx.params;
@@ -24,8 +25,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ month: string }
     return unauthorized();
   }
 
-  const preview = await previewReopenImpact(supabase, { userId: user.id, month: parsed.data });
-  return NextResponse.json(preview);
+  try {
+    return NextResponse.json(await previewReopenImpact(supabase, { userId: user.id, month: parsed.data }));
+  } catch (e) {
+    return serverError(e instanceof Error ? e.message : "Preview failed", { code: "preview_failed" });
+  }
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ month: string }> }) {
@@ -48,6 +52,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ month: string 
     return unauthorized();
   }
 
-  await reopenMonth(supabase, { userId: user.id, month: parsed.data });
-  return NextResponse.json({ ok: true });
+  try {
+    const months = await reopenMonth(supabase, { month: parsed.data });
+    revalidatePath("/dashboard");
+    revalidatePath("/monthly");
+    revalidatePath("/settings");
+    return NextResponse.json({ months });
+  } catch (e) {
+    return serverError(e instanceof Error ? e.message : "Reopen failed", { code: "reopen_failed" });
+  }
 }
