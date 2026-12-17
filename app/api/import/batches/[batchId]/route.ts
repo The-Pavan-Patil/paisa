@@ -8,6 +8,7 @@ import { undoResponse } from "@/lib/http/undo-response";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { reviewGroup } from "@/lib/domain/importReview";
 import { mergeChoice, stagingChoice, stagingOwnAccount } from "@/lib/domain/stagingMeta";
+import { loadHoldingRows } from "@/lib/queries/holdings";
 import { loadSortContext } from "@/lib/queries/sortContext";
 import { readPayee } from "@/lib/sorting/payee";
 import { SORTED_BY, sortRows, type SortableRow } from "@/lib/sorting/sortRows";
@@ -52,16 +53,6 @@ async function loadCategories(supabase: DbClient, userId: string) {
   const { data, error } = await supabase
     .from("categories")
     .select("id, name, is_expense")
-    .eq("user_id", userId)
-    .order("name", { ascending: true });
-  if (error) throw new Error(error.message);
-  return data ?? [];
-}
-
-async function loadHoldingRows(supabase: DbClient, userId: string) {
-  const { data, error } = await supabase
-    .from("holdings")
-    .select("*")
     .eq("user_id", userId)
     .order("name", { ascending: true });
   if (error) throw new Error(error.message);

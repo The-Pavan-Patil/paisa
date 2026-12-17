@@ -18,7 +18,7 @@ export type MonthBundleInvestment = Pick<
   "id" | "kind" | "amount_paise" | "source" | "updated_at"
 >;
 export type MonthBundleCarryIn = Pick<Tables["carry_forward_entries"]["Row"], "amount_paise"> | null;
-export type MonthBundleCategory = Pick<Tables["categories"]["Row"], "id" | "name">;
+export type MonthBundleCategory = Pick<Tables["categories"]["Row"], "id" | "name" | "is_expense">;
 
 export type MonthSummaryBundle = {
   month: string;
@@ -66,7 +66,7 @@ export async function loadMonthSummaryBundle(supabase: DbClient, params: { userI
         .eq("user_id", params.userId)
         .eq("destination_month", monthDate)
         .maybeSingle(),
-      supabase.from("categories").select("id, name").eq("user_id", params.userId).order("name"),
+      supabase.from("categories").select("id, name, is_expense").eq("user_id", params.userId).order("name"),
       supabase
         .from("imported_transactions")
         .select("amount_paise.sum()")

@@ -21,6 +21,15 @@ export function sortedAsText(type: ImportResolutionType, detail?: string | null)
   return detail ? `${ROW_TYPE_LABELS[type]} · ${detail}` : ROW_TYPE_LABELS[type];
 }
 
+/** How long a choice for a payee holds. */
+export type ModeChoice = "always" | "once" | "ask";
+
+export const MODE_LABELS: Record<ModeChoice, string> = {
+  always: "From now on",
+  once: "Just this time",
+  ask: "Ask each time",
+};
+
 /** What the upload route returns. */
 export type UploadResult = {
   batchId: string;
@@ -115,6 +124,29 @@ export function reviewCountText(c: { save: number; leaveOut: number; needYou: nu
   const parts = [`${ticked.filter(Boolean).join(", ") || "Nothing ticked yet"}.`];
   if (c.needYou) parts.push(`${c.needYou} still ${c.needYou === 1 ? "needs" : "need"} you.`);
   return parts.join(" ");
+}
+
+function paymentsText(n: number, other = ""): string {
+  return `${n} ${other}payment${n === 1 ? "" : "s"}`;
+}
+
+/** Next to the tick that changes the payee's other payments too, or null when there are none. */
+export function alsoChangeText(others: { open: number; closed: number }): string | null {
+  const inClosed =
+    others.closed === 1
+      ? "is in a closed month and stays as it is."
+      : "are in closed months and stay as they are.";
+  if (!others.open) return others.closed ? `${paymentsText(others.closed, "other ")} ${inClosed}` : null;
+  const offer = `Also change ${paymentsText(others.open, "other ")}`;
+  return others.closed ? `${offer}. ${others.closed} more ${inClosed}` : offer;
+}
+
+/** Shown after a correction. */
+export function correctionResultText(r: { changed: number; closedOthers: number; remembered: boolean }): string {
+  if (!r.changed && !r.closedOthers) return r.remembered ? "Remembered for next time." : "Nothing to change.";
+  const changed = `${paymentsText(r.changed)} changed.`;
+  if (!r.closedOthers) return changed;
+  return `${changed} ${r.closedOthers} in ${r.closedOthers === 1 ? "a closed month was" : "closed months were"} not.`;
 }
 
 /** Asked on a salary row when the month's salary is set to another amount. */

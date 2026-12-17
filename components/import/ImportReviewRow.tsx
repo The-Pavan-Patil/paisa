@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { SortFields, type CategoryRow } from "@/components/import/SortFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { HoldingRow } from "@/lib/domain/holdings";
-import { ROW_TYPE_LABELS, salaryQuestionText, sortedAsText } from "@/lib/domain/importMessages";
+import { salaryQuestionText, sortedAsText } from "@/lib/domain/importMessages";
 import { isUnfinished, rowAccessText, type RowAccess, type ReviewGroup } from "@/lib/domain/importReview";
 import type { RowState } from "@/lib/domain/reviewEdits";
 import type { SalaryChoice } from "@/lib/domain/statementImportCommit";
@@ -15,8 +15,6 @@ import type { Sorted } from "@/lib/sorting/sortRows";
 import { cn } from "@/lib/utils";
 import type { Database } from "@/types/database";
 
-export type CategoryRow = { id: string; name: string; is_expense: boolean };
-
 /** A statement row as the review route returns it. `sorted` is null once it is saved, left out or a repeat. */
 export type TxRow = Database["public"]["Tables"]["imported_transactions"]["Row"] & {
   sorted: Sorted | null;
@@ -25,12 +23,6 @@ export type TxRow = Database["public"]["Tables"]["imported_transactions"]["Row"]
 };
 
 export type SalaryQuestion = { id: string; month: string; currentPaise: number; statementPaise: number };
-
-const TYPE_CHOICES: Record<TxRow["direction"], Sorted["type"][]> = {
-  credit: ["salary_credit", "additional_credit", "own_transfer", "ignore"],
-  debit: ["expense", "investment_debit", "own_transfer", "ignore"],
-};
-const ADD_HOLDING = "add";
 
 export function ImportReviewRow({
   row,
@@ -63,7 +55,6 @@ export function ImportReviewRow({
 }) {
   const ref = useRef<HTMLLIElement>(null);
   const id = useId();
-  const wantsNewHolding = useRef(false);
   const [changing, setChanging] = useState(row.group === "needs_you");
   const locked = access !== "editable" || state === null;
 
@@ -144,77 +135,16 @@ export function ImportReviewRow({
         {changing && !locked ? (
           <>
             {row.narration_raw ? <p className="break-all text-zinc-500">{row.narration_raw}</p> : null}
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Select
-                value={state.type === "pending" ? "" : state.type}
-                disabled={disabled}
-                onValueChange={(next) => onChange({ type: next as Sorted["type"] })}
-              >
-                <SelectTrigger className="h-8 text-xs" aria-label={`Type of ${name}`}>
-                  <SelectValue placeholder="Choose" />
-                </SelectTrigger>
-                <SelectContent>
-                  {TYPE_CHOICES[row.direction].map((option) => (
-                    <SelectItem key={option} value={option} className="text-xs">
-                      {ROW_TYPE_LABELS[option]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {state.type === "expense" ? (
-                <Select
-                  value={state.category ?? ""}
-                  disabled={disabled}
-                  onValueChange={(next) => onChange({ category: next })}
-                >
-                  <SelectTrigger className="h-8 text-xs" aria-label={`Category of ${name}`}>
-                    <SelectValue placeholder="Choose a category" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {categories
-                      .filter((c) => c.is_expense)
-                      .map((c) => (
-                        <SelectItem key={c.id} value={c.name} className="text-xs">
-                          {c.name}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              ) : null}
-
-              {state.type === "investment_debit" ? (
-                <Select
-                  value={state.holdingId ?? ""}
-                  disabled={disabled}
-                  onValueChange={(next) => {
-                    if (next === ADD_HOLDING) wantsNewHolding.current = true;
-                    else onChange({ holdingId: next });
-                  }}
-                >
-                  <SelectTrigger className="h-8 text-xs" aria-label={`Holding of ${name}`}>
-                    <SelectValue placeholder="Choose a holding" />
-                  </SelectTrigger>
-                  <SelectContent
-                    onCloseAutoFocus={() => {
-                      // The form opens once the list has closed, so it can give the focus back to this row.
-                      if (wantsNewHolding.current) onAddHolding();
-                      wantsNewHolding.current = false;
-                    }}
-                  >
-                    {holdings.map((h) => (
-                      <SelectItem key={h.id} value={h.id} className="text-xs">
-                        {h.name}
-                      </SelectItem>
-                    ))}
-                    {holdings.length ? <SelectSeparator /> : null}
-                    <SelectItem value={ADD_HOLDING} className="text-xs">
-                      Add a holding…
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              ) : null}
-            </div>
+            <SortFields
+              name={name}
+              direction={row.direction}
+              value={state}
+              categories={categories}
+              holdings={holdings}
+              disabled={disabled}
+              onChange={onChange}
+              onAddHolding={onAddHolding}
+            />
           </>
         ) : null}
 

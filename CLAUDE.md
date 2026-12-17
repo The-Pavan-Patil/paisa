@@ -31,10 +31,11 @@ log entry.
 - **Imported transactions are staging.** They do not affect ledgers until an
   explicit commit. The atomic commit RPC is
   `commit_statement_import_batch(p_batch_id, p_ids, p_salary_choices)`; do not
-  work around it. Upload, undo and delete are RPCs too: `stage_statement_import`,
+  work around it. A row that is already saved changes only through
+  `correct_saved_payments`. Upload, undo and delete are RPCs too: `stage_statement_import`,
   `undo_statement_import_batch`, `delete_statement_import_batch`.
 - **A guess is never saved as a fact.** No expense without one of the user's categories, no
-  investment without a holding. The commit RPC refuses both.
+  investment without a holding. The commit RPC and `correct_saved_payments` refuse both.
 - Every destructive action writes an `audit_events` row.
 - Every user-owned table has RLS — do not bypass with client-side filtering.
 - No `any` in TypeScript without an inline `// reason: ...` comment.
@@ -66,7 +67,7 @@ remaining_balance = salary + additional_credits + carry_forward_in
   `month_closed:YYYY-MM`; read it with `lib/domain/monthLock.ts`.
 - Reopening a month must show the impact preview first, and also reopens every
   later closed month.
-- Imported rows never become ledger rows except through the commit RPC. Each goes
+- Imported rows never become ledger rows except through the commit RPC or `correct_saved_payments`. Each goes
   to the month of its own date.
 - A salary row confirms a salary that is already set. One bank row per month is the
   salary, across all uploads; every other salary row is extra credit.

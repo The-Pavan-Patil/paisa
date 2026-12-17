@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  alsoChangeText,
   batchPeriodText,
+  correctionResultText,
   reviewCountText,
   salaryQuestionText,
   saveResultText,
@@ -155,5 +157,29 @@ describe("batchPeriodText", () => {
     );
     expect(batchPeriodText({ statement_from: null, statement_to: null, month: "2026-10-01" })).toBe("October 2026");
     expect(batchPeriodText({ statement_from: null, statement_to: null, month: null })).toBe("—");
+  });
+});
+
+describe("correcting a saved payment", () => {
+  it.each([
+    [{ open: 3, closed: 0 }, "Also change 3 other payments"],
+    [{ open: 1, closed: 0 }, "Also change 1 other payment"],
+    [{ open: 3, closed: 2 }, "Also change 3 other payments. 2 more are in closed months and stay as they are."],
+    [{ open: 3, closed: 1 }, "Also change 3 other payments. 1 more is in a closed month and stays as it is."],
+    [{ open: 0, closed: 1 }, "1 other payment is in a closed month and stays as it is."],
+    [{ open: 0, closed: 2 }, "2 other payments are in closed months and stay as they are."],
+    [{ open: 0, closed: 0 }, null],
+  ])("offers the other payments: %j", (others, text) => {
+    expect(alsoChangeText(others)).toBe(text);
+  });
+
+  it.each([
+    [{ changed: 0, closedOthers: 0, remembered: false }, "Nothing to change."],
+    [{ changed: 0, closedOthers: 0, remembered: true }, "Remembered for next time."],
+    [{ changed: 1, closedOthers: 0, remembered: true }, "1 payment changed."],
+    [{ changed: 4, closedOthers: 2, remembered: false }, "4 payments changed. 2 in closed months were not."],
+    [{ changed: 1, closedOthers: 1, remembered: false }, "1 payment changed. 1 in a closed month was not."],
+  ])("says what a correction did: %j", (result, text) => {
+    expect(correctionResultText(result)).toBe(text);
   });
 });

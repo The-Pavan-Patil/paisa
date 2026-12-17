@@ -1,5 +1,7 @@
 import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
+import { loadHoldingRows } from "@/lib/queries/holdings";
+import { loadMonthPayments } from "@/lib/queries/savedPayments";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { formatMonthLabel, monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import Link from "next/link";
 import { LedgerForm } from "@/components/month/LedgerForm";
 import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
+import { StatementPayments } from "@/components/month/StatementPayments";
 import { MonthlyBankImportButton } from "@/components/import/MonthlyBankImportButton";
 import {
   submitCloseMonthForm,
@@ -19,6 +22,9 @@ import {
   submitExpenseForm,
   submitSalaryForm,
 } from "@/app/actions/ledger";
+
+/** Three tabs only fit on a phone with less space around their names. */
+const TAB = "flex-1 px-1 sm:flex-none sm:px-3";
 
 function formatInrFromPaise(paise: number) {
   return (paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
@@ -34,9 +40,11 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
   }
   const supabase = await getSupabaseServer();
 
-  const [bundle, closedMonths] = await Promise.all([
+  const [bundle, closedMonths, payments, holdings] = await Promise.all([
     loadMonthSummaryBundle(supabase, { userId: user.id, month }),
     loadClosedMonths(supabase, user.id),
+    loadMonthPayments(supabase, user.id, month),
+    loadHoldingRows(supabase, user.id),
   ]);
   const s = bundle.summary;
   const closed = closedMonths.includes(month);
@@ -132,9 +140,16 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
       )}
 
       <Tabs defaultValue="investments">
-        <TabsList>
-          <TabsTrigger value="investments">Investments</TabsTrigger>
-          <TabsTrigger value="expenses">Expenses</TabsTrigger>
+        <TabsList className="w-full sm:w-auto">
+          <TabsTrigger value="investments" className={TAB}>
+            Investments
+          </TabsTrigger>
+          <TabsTrigger value="expenses" className={TAB}>
+            Expenses
+          </TabsTrigger>
+          <TabsTrigger value="statement" className={TAB}>
+            From statement
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="investments" className="space-y-3">
@@ -219,6 +234,16 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
               ))}
             </TableBody>
           </Table>
+        </TabsContent>
+
+        <TabsContent value="statement">
+          <StatementPayments
+            key={month}
+            payments={payments}
+            categories={bundle.categories}
+            holdings={holdings}
+            closed={closed}
+          />
         </TabsContent>
       </Tabs>
 
