@@ -1,3 +1,4 @@
+import type { ModeChoice } from "@/lib/domain/importMessages";
 import { SORTED_BY, type SortedBy } from "@/lib/sorting/sortRows";
 import type { Json, PayeeMode } from "@/types/database";
 
@@ -16,9 +17,12 @@ export function stagingOwnAccount(meta: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
 }
 
-export function stagingChoice(meta: unknown): { chosen: boolean; remember: boolean } {
-  const { chosen, remember } = asRecord(meta);
-  return { chosen: chosen === true, remember: remember === true };
+/** What the owner decided, and for how long. The mode is null when they did not pick one: it follows the payee. */
+export function stagingChoice(meta: unknown): { chosen: boolean; mode: ModeChoice | null } {
+  const { chosen, remember, mode } = asRecord(meta);
+  if (chosen !== true) return { chosen: false, mode: null };
+  if (remember !== true) return { chosen: true, mode: "once" };
+  return { chosen: true, mode: mode === "always" || mode === "ask" ? mode : null };
 }
 
 /** The rule that sorted the row, also when the owner then chose something else. */

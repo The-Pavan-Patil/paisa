@@ -70,9 +70,20 @@ describe("isSortedByAi", () => {
 
 describe("what the upload and the owner stored", () => {
   it("is read only when it is literally true", () => {
-    expect(stagingChoice({ chosen: true, remember: true })).toEqual({ chosen: true, remember: true });
-    expect(stagingChoice({ chosen: "true", remember: 1 })).toEqual({ chosen: false, remember: false });
-    expect(stagingChoice(null)).toEqual({ chosen: false, remember: false });
+    expect(stagingChoice({ chosen: true, remember: true })).toEqual({ chosen: true, mode: null });
+    expect(stagingChoice({ chosen: true, remember: 1, mode: "ask" })).toEqual({ chosen: true, mode: "once" });
+    expect(stagingChoice({ chosen: "true", remember: true, mode: "ask" })).toEqual({ chosen: false, mode: null });
+    expect(stagingChoice(null)).toEqual({ chosen: false, mode: null });
+  });
+
+  it("has how long the choice holds, as the owner picked it", () => {
+    const stored = (remember: boolean, mode: "always" | "ask" | null) =>
+      stagingChoice(mergeChoice({}, { chosen: true, remember, mode, sortedBy: "ai" }));
+    expect(stored(true, "always")).toEqual({ chosen: true, mode: "always" });
+    expect(stored(true, "ask")).toEqual({ chosen: true, mode: "ask" });
+    expect(stored(true, null)).toEqual({ chosen: true, mode: null });
+    expect(stored(false, null)).toEqual({ chosen: true, mode: "once" });
+    expect(stagingChoice({ chosen: true, remember: true, mode: "never" })).toEqual({ chosen: true, mode: null });
   });
 
   it("has the salary's outcome, or null for a row saved before that was stored", () => {
