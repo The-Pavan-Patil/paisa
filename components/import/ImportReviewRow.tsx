@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AiBadge } from "@/components/import/AiBadge";
 import { ModeChoices } from "@/components/import/ModeChoices";
 import { SortFields, type CategoryRow } from "@/components/import/SortFields";
 import { Badge } from "@/components/ui/badge";
@@ -99,9 +100,7 @@ export function ImportReviewRow({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-zinc-600">
             {changing && !locked ? null : <span>{sortedAsText(type, detail)}</span>}
             {byAi ? (
-              <Badge className="text-[10px]">
-                <span className="sr-only">Sorted by </span>AI
-              </Badge>
+              <AiBadge />
             ) : asSorted && row.sorted?.reason ? (
               <span className="text-zinc-500">{row.sorted.reason}</span>
             ) : null}

@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
+import { AiBadge } from "@/components/import/AiBadge";
 import type { CategoryRow } from "@/components/import/SortFields";
 import { ChangePayment } from "@/components/month/ChangePayment";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { HoldingRow } from "@/lib/domain/holdings";
 import { sortedAsText } from "@/lib/domain/importMessages";
@@ -100,11 +100,7 @@ function PaymentRow({
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-zinc-600">
           <span>{sortedAsText(payment.type, detail)}</span>
-          {payment.byAi ? (
-            <Badge variant="muted" className="px-1.5 py-0 text-[10px]" title="Sorted by AI">
-              AI
-            </Badge>
-          ) : null}
+          {payment.byAi ? <AiBadge /> : null}
           {closed ? null : (
             <button
               ref={changeButton}

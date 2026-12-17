@@ -36,6 +36,10 @@ log entry.
   `undo_statement_import_batch`, `delete_statement_import_batch`.
 - **A guess is never saved as a fact.** No expense without one of the user's categories, no
   investment without a holding. The commit RPC and `correct_saved_payments` refuse both.
+  An AI answer may be saved, only as one of the owner's spending categories, always marked as AI, and always
+  correctable.
+- **`lib/ai/outgoing.ts` is the only place that builds what leaves the app.** It keeps what it recognises as safe
+  and drops the rest. Never send a UPI ID, a number, the sender's note, the exact amount or date, or the owner's name.
 - Every destructive action writes an `audit_events` row.
 - Every user-owned table has RLS — do not bypass with client-side filtering.
 - No `any` in TypeScript without an inline `// reason: ...` comment.
@@ -83,12 +87,14 @@ remaining_balance = salary + additional_credits + carry_forward_in
 - `sortRows` and the commit RPC must agree on the month's salary, and `matchSips` and `sip_due` on SIP dates.
   `tests/db/sort-and-save.dbtest.ts` runs both, upload after upload.
 - Investments come from statement rows, not from a form. Delete a holding or a remembered payee only with
-  `delete_holding` and `delete_payee_choice`.
+  `delete_holding` and `forget_payee`.
+- The owner's choice for a payee always beats the model's answer. Whether a payee is "Always" or "Ask each time"
+  comes from `lib/sorting/payeeMode.ts`.
 
 ## Distinct concepts — do not collapse
 
 Fixed salary · additional credits · carry-forward in · carry-forward out ·
-expenses · investments · holdings · remembered payees · staged imports · month locks · audit events.
+expenses · investments · holdings · remembered payees · AI answers · staged imports · month locks · audit events.
 
 ## When you change code
 

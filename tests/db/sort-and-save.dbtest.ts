@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { payeesToAsk } from "@/lib/ai/payeesToAsk";
+import type { ModeChoice } from "@/lib/domain/importMessages";
 import { reviewGroup } from "@/lib/domain/importReview";
 import { isSortedByAi, mergeChoice, stagingChoice } from "@/lib/domain/stagingMeta";
 import type { FixtureTxn } from "@/lib/parsers/__tests__/hdfc-fixture";
@@ -72,10 +73,13 @@ async function open(user: string, batch: string) {
             holding: choice.holding ?? null,
           }
         : { type: s.type, category: s.category, holding: s.holdingId };
+      // Without a new choice, what an earlier save stored stays.
+      const stored = stagingChoice(r.meta).mode;
+      const mode: ModeChoice | null = !choice ? stored : choice.remember === false ? "once" : (choice.mode ?? null);
       const meta = mergeChoice(r.meta, {
         chosen: choice !== undefined || r.chosen !== undefined,
-        remember: choice ? choice.remember !== false : stagingChoice(r.meta).remember,
-        mode: choice?.mode ?? null,
+        remember: mode !== "once",
+        mode: mode === "once" ? null : mode,
         sortedBy: s.by,
       });
       return [{ id: r.id, payee: readPayee(r.narration).key, meta, ...answer }];

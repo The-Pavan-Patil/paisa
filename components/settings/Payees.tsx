@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useOptimistic, useTransition } from "react";
+import { AiBadge } from "@/components/import/AiBadge";
 import { showError } from "@/components/feedback/show-toast";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MODE_LABELS } from "@/lib/domain/importMessages";
@@ -89,11 +89,7 @@ function PayeeRow({ payee, onRemoved }: { payee: Payee; onRemoved: () => void })
           <span>
             {money}: {payee.sortedAs}
           </span>
-          {payee.byAi ? (
-            <Badge variant="muted" className="px-1.5 py-0 text-[10px]" title="Sorted by AI">
-              AI
-            </Badge>
-          ) : null}
+          {payee.byAi ? <AiBadge /> : null}
         </div>
       </div>
       <div className="flex items-center gap-2">
