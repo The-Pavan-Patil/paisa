@@ -66,8 +66,9 @@ export function readPayee(narration: string): Payee {
     return { name: null, key: mandate ? `ACH ${mandate}` : null, searchText };
   }
 
+  // POS <masked card> <terminal> <05NOV26> <10:15:30> <city and shop>
   const stable = /^POS\b/i.test(text)
-    ? text.replace(/^POS\s+(?:[\dX*]{4,}(?:\s+|$))*/i, "POS ")
+    ? text.replace(/^POS\s+(?:[\dX*]{4,}(?:\s+|$))*(?:\d{2}[A-Z]{3}\d{2}\s+\d{2}:\d{2}:\d{2}(?:\s+|$))?/i, "POS ")
     : text.replace(new RegExp(MASK, "gi"), " ").replace(/\d+/g, " ");
   return { name: null, key: normalizeText(stable) || null, searchText };
 }

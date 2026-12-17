@@ -53,6 +53,14 @@ describe("readPayee", () => {
     expect(keys).toEqual(["POS CAFE 99", "POS CAFE 99", "POS CAFE 99"]);
   });
 
+  it("drops the date and time of a POS payment, so one shop has one key", () => {
+    const keys = [
+      "POS 400099XXXXXX1234 400012 05NOV26 10:15:30 EXAMPLE CITY BOOK SHOP",
+      "POS 400099XXXXXX1234 400013 21DEC26 09:05:00 EXAMPLE CITY BOOK SHOP",
+    ].map(key);
+    expect(keys).toEqual(["POS EXAMPLE CITY BOOK SHOP", "POS EXAMPLE CITY BOOK SHOP"]);
+  });
+
   it("drops digits and masks from any other text", () => {
     expect(key("TERM DEPOSIT 400010")).toBe("TERM DEPOSIT"); // not a POS payment
     expect(key("ATW-400099XXXXXX1234-EXAMPLE ROAD")).toBe(key("ATW-XXXXXXXXXXXX1234-EXAMPLE ROAD"));

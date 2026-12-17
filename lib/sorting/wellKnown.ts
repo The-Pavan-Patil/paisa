@@ -13,7 +13,7 @@ const EXPENSES: Record<string, string[]> = {
     "Swiggy", "Instamart", "Zomato", "Blinkit", "Zepto", "BigBasket", "Dominos", "McDonalds", "KFC", "Starbucks",
   ],
   Travel: ["Uber", "Ola", "Rapido", "IRCTC", "MakeMyTrip", "Goibibo", "redBus", "IndiGo", "ixigo", "FASTag"],
-  Shopping: ["Amazon", "Flipkart", "Myntra", "AJIO", "Nykaa", "Meesho", "Decathlon", "IKEA"],
+  Shopping: ["Amazon", "AmazonIN", "Flipkart", "Myntra", "AJIO", "Nykaa", "Meesho", "Decathlon", "IKEA"],
   Subscriptions: [
     "Netflix", "Spotify", "Hotstar", "JioHotstar", "YouTube", "Prime Video", "Apple.com/bill", "Google One", "OpenAI",
     "Cursor",

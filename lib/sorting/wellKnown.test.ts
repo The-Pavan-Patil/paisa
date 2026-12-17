@@ -24,6 +24,7 @@ describe("wellKnown", () => {
     ["UPI-BOOKMYSHOW-PAY@EXAMPLE-EXMP0000001-400005-PAY", "expense", "Entertainment", true],
     ["UPI-UBER INDIA-PAY@EXAMPLE-EXMP0000001-400005-PAY", "expense", "Travel", true],
     ["POS 400099XXXXXX1234 DECATHLON", "expense", "Shopping", true],
+    ["POS 400099XXXXXX1234 400012 05NOV26 10:15:30 EXAMPLE CITY AMAZONIN", "expense", "Shopping", true],
     ["UPI-AIRTEL-PAY@EXAMPLE-EXMP0000001-400005-PAY", "expense", "Utilities", true],
   ])("%s", (text, type, category, sure) => {
     expect(known(text)).toMatchObject({ type, category, sure });
