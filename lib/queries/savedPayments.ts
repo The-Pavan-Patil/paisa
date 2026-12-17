@@ -9,6 +9,9 @@ import {
 } from "@/lib/domain/savedPayments";
 import { addMonths, toPgMonthDate } from "@/lib/month";
 import { allRows } from "@/lib/queries/all-rows";
+import { loadAiContext } from "@/lib/queries/sortContext";
+import { payeeMode } from "@/lib/sorting/payeeMode";
+import type { PayeeMode } from "@/types/database";
 import type { DbClient } from "@/types/supabase";
 
 const COLUMNS =
@@ -59,19 +62,47 @@ async function loadEntries(supabase: DbClient, userId: string, rows: SavedRow[])
   return entries;
 }
 
-async function toPayments(supabase: DbClient, userId: string, rows: SavedRow[]): Promise<SavedPayment[]> {
+type ModeOf = (payeeKey: string) => PayeeMode | null;
+
+/** How each payee that money goes out to is treated now. */
+async function loadModeOf(supabase: DbClient, userId: string): Promise<ModeOf> {
+  const [choices, ai] = await Promise.all([
+    allRows((first, last) =>
+      supabase
+        .from("payee_choices")
+        .select("payee_key, mode")
+        .eq("user_id", userId)
+        .eq("direction", "debit")
+        .order("id", { ascending: true })
+        .range(first, last),
+    ),
+    loadAiContext(supabase, userId),
+  ]);
+  const picked = new Map(choices.map((c) => [c.payee_key, c.mode]));
+  return (payeeKey) => payeeMode({ direction: "debit", payeeKey, picked: picked.get(payeeKey) ?? null }, ai);
+}
+
+async function toPayments(
+  supabase: DbClient,
+  userId: string,
+  rows: SavedRow[],
+  modeOf: ModeOf,
+): Promise<SavedPayment[]> {
   const entries = await loadEntries(supabase, userId, rows);
-  return rows.map((r) => toSavedPayment(r, (r.linked_row_id && entries.get(r.linked_row_id)) || null));
+  return rows.map((r) => toSavedPayment(r, (r.linked_row_id && entries.get(r.linked_row_id)) || null, modeOf));
 }
 
 /** The statement payments that count in this month ("YYYY-MM"), and those left out of it, oldest first. */
 export async function loadMonthPayments(supabase: DbClient, userId: string, month: string): Promise<SavedPayment[]> {
   // An entry from an old upload can be in the month before or after its date.
-  const rows = await loadRows(supabase, userId, {
-    from: toPgMonthDate(addMonths(month, -1)),
-    toExclusive: toPgMonthDate(addMonths(month, 2)),
-  });
-  return (await toPayments(supabase, userId, rows)).filter((p) => p.month === month);
+  const [rows, modeOf] = await Promise.all([
+    loadRows(supabase, userId, {
+      from: toPgMonthDate(addMonths(month, -1)),
+      toExclusive: toPgMonthDate(addMonths(month, 2)),
+    }),
+    loadModeOf(supabase, userId),
+  ]);
+  return (await toPayments(supabase, userId, rows, modeOf)).filter((p) => p.month === month);
 }
 
 export async function loadSavedPayment(supabase: DbClient, userId: string, id: string): Promise<SavedPayment | null> {
@@ -84,23 +115,31 @@ export async function loadSavedPayment(supabase: DbClient, userId: string, id: s
     .in("review_status", ["imported", "skipped"])
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return data ? (await toPayments(supabase, userId, [data]))[0]! : null;
+  return data ? (await toPayments(supabase, userId, [data], await loadModeOf(supabase, userId)))[0]! : null;
 }
 
 /**
  * The owner's other payments to the same payee that were sorted the same way. Older rows have no payee
- * stored, so it is always read from the bank's text. `closed` counts those in closed months.
+ * stored, so it is always read from the bank's text. `closed` counts those in closed months, and `allByAi`
+ * says whether the model sorted every one in `ids`.
  */
 export async function loadSameWay(
   supabase: DbClient,
   userId: string,
   payment: SavedPayment,
-): Promise<{ ids: string[]; closed: number }> {
-  if (payment.payeeKey === null) return { ids: [], closed: 0 };
+): Promise<{ ids: string[]; closed: number; allByAi: boolean }> {
+  if (payment.payeeKey === null) return { ids: [], closed: 0, allByAi: false };
 
   const [rows, closedMonths] = await Promise.all([loadRows(supabase, userId), loadClosedMonths(supabase, userId)]);
   const samePayee = rows.filter((r) => r.id !== payment.id && payeeKeyOf(r) === payment.payeeKey);
-  const same = (await toPayments(supabase, userId, samePayee)).filter((p) => sortedTheSameWay(p, payment));
+  // They have one payee, so its mode is known already.
+  const same = (await toPayments(supabase, userId, samePayee, () => payment.mode)).filter((p) =>
+    sortedTheSameWay(p, payment),
+  );
   const open = same.filter((p) => !closedMonths.includes(p.month));
-  return { ids: open.map((p) => p.id), closed: same.length - open.length };
+  return {
+    ids: open.map((p) => p.id),
+    closed: same.length - open.length,
+    allByAi: open.length > 0 && open.every((p) => p.byAi),
+  };
 }

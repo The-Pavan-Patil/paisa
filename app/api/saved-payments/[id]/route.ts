@@ -59,7 +59,8 @@ export async function POST(req: Request, ctx: Context) {
   if (!parsed.success) {
     return badRequest("Invalid correction", { code: "invalid_body", details: parsed.error.flatten() });
   }
-  const { type, categoryId, holdingId, remember, otherIds } = parsed.data;
+  const { type, categoryId, holdingId, mode, otherIds } = parsed.data;
+  const remember = parsed.data.remember && payment.mode !== null;
 
   // Only payments that are still sorted as they were when the owner agreed to change them.
   let others: string[] = [];
@@ -78,7 +79,8 @@ export async function POST(req: Request, ctx: Context) {
     p_category_id: categoryId,
     p_holding_id: holdingId,
     p_payee_key: payment.payeeKey,
-    p_remember: remember && payment.canRemember,
+    p_remember: remember,
+    p_mode: remember ? mode : null,
   });
   if (error || !data) {
     // The month was closed between the function's own check and the write. The trigger refused it.

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DbClient } from "@/types/supabase";
 import { createFakePostgrest } from "@/tests/support/fake-postgrest";
-import { loadSortContext } from "./sortContext";
+import { loadAiContext, loadSortContext } from "./sortContext";
 
 const fake = createFakePostgrest();
 const load = (months: string[]) => loadSortContext(fake.client as unknown as DbClient, "u1", months);
@@ -117,4 +117,30 @@ describe("loadSortContext", () => {
       await expect(load(["2026-12"])).rejects.toThrow(`${table} is down`);
     },
   );
+});
+
+describe("loadAiContext", () => {
+  const loadAi = () => loadAiContext(fake.client as unknown as DbClient, "u1");
+
+  it("loads the owner's switch and the stored answers", async () => {
+    expect(await loadAi()).toEqual({
+      on: true,
+      answers: [
+        { payeeKey: "A FRIEND", kind: "category", category: "Food" },
+        { payeeKey: "UNCLEAR", kind: "cannot_tell", category: null },
+      ],
+    });
+  });
+
+  it("has no answers while the switch is off, or without a profile", async () => {
+    Object.assign(fake.tables.profiles![0]!, { ai_sorting: false });
+    expect(await loadAi()).toEqual({ on: false, answers: [] });
+    fake.tables.profiles = [];
+    expect(await loadAi()).toEqual({ on: false, answers: [] });
+  });
+
+  it.each(["profiles", "payee_answers", "categories"])("fails when %s cannot be read", async (table) => {
+    fake.failing.add(table);
+    await expect(loadAi()).rejects.toThrow(`${table} is down`);
+  });
 });

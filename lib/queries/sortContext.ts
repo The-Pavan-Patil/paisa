@@ -1,11 +1,42 @@
 import { stagingSalaryOutcome } from "@/lib/domain/stagingMeta";
 import { addMonths, toPgMonthDate } from "@/lib/month";
 import { allRows } from "@/lib/queries/all-rows";
+import type { AiContext } from "@/lib/sorting/payeeMode";
 import type { SortContext } from "@/lib/sorting/sortRows";
 import type { DbClient } from "@/types/supabase";
 
 /** A saved salary row that is its month's salary. The others became extra credit. */
 const IS_SALARY = ["set", "confirmed", "kept", "updated"];
+
+/** The owner's switch for AI sorting, and what the model answered. While it is off, stored answers sort nothing. */
+export async function loadAiContext(supabase: DbClient, userId: string): Promise<AiContext> {
+  const profile = await supabase.from("profiles").select("ai_sorting").eq("id", userId).maybeSingle();
+  if (profile.error) throw new Error(profile.error.message);
+  if (!profile.data?.ai_sorting) return { on: false, answers: [] };
+
+  const [answers, categories] = await Promise.all([
+    allRows((first, last) =>
+      supabase
+        .from("payee_answers")
+        .select("payee_key, kind, category_id")
+        .eq("user_id", userId)
+        .order("id", { ascending: true })
+        .range(first, last),
+    ),
+    supabase.from("categories").select("id, name").eq("user_id", userId),
+  ]);
+  if (categories.error) throw new Error(categories.error.message);
+
+  const names = new Map((categories.data ?? []).map((c) => [c.id, c.name]));
+  return {
+    on: true,
+    answers: answers.map((a) => ({
+      payeeKey: a.payee_key,
+      kind: a.kind,
+      category: (a.category_id && names.get(a.category_id)) || null,
+    })),
+  };
+}
 
 /**
  * Everything sorting needs to know about the owner, for statement rows in these months ("YYYY-MM"). Throws
@@ -16,8 +47,8 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
   const first = ordered[0];
   const last = ordered[ordered.length - 1];
 
-  const [profile, salaries, holdings, choices, categories, saved, savedSalaries] = await Promise.all([
-    supabase.from("profiles").select("employer_name, default_salary_paise, ai_sorting").eq("id", userId).maybeSingle(),
+  const [profile, salaries, holdings, choices, categories, saved, savedSalaries, ai] = await Promise.all([
+    supabase.from("profiles").select("employer_name, default_salary_paise").eq("id", userId).maybeSingle(),
     supabase
       .from("monthly_salary")
       .select("id, month, amount_paise")
@@ -59,6 +90,7 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
           .gte("txn_date", toPgMonthDate(addMonths(first, -1)))
           .lt("txn_date", toPgMonthDate(addMonths(last, 2)))
       : { data: [], error: null },
+    loadAiContext(supabase, userId),
   ]);
   const error =
     profile.error ??
@@ -68,19 +100,6 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
     saved.error ??
     savedSalaries.error;
   if (error) throw new Error(error.message);
-
-  // While AI sorting is off, stored answers sort nothing.
-  const aiOn = profile.data?.ai_sorting ?? false;
-  const answers = aiOn
-    ? await allRows((first, last) =>
-        supabase
-          .from("payee_answers")
-          .select("payee_key, kind, category_id")
-          .eq("user_id", userId)
-          .order("id", { ascending: true })
-          .range(first, last),
-      )
-    : [];
 
   const categoryNames = new Map((categories.data ?? []).map((c) => [c.id, c.name]));
   const salaryMonths = new Map((salaries.data ?? []).map((s) => [s.id, s.month.slice(0, 7)]));
@@ -109,13 +128,6 @@ export async function loadSortContext(supabase: DbClient, userId: string, months
       holdingId: c.holding_id,
       mode: c.mode,
     })),
-    ai: {
-      on: aiOn,
-      answers: answers.map((a) => ({
-        payeeKey: a.payee_key,
-        kind: a.kind,
-        category: (a.category_id && categoryNames.get(a.category_id)) || null,
-      })),
-    },
+    ai,
   };
 }

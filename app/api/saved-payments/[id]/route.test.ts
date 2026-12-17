@@ -18,7 +18,7 @@ const row = (id: string, over: object = {}) => ({
   narration_raw: "UPI-CORNER SHOP-SHOP@EXAMPLE-EXMP0000001-400001-THINGS", staging_meta: {},
   linked_table: "expense_entries", linked_row_id: id, ...over,
 });
-const body = (over: object = {}) => ({ type: "expense", categoryId: CATEGORY, holdingId: null, remember: true, otherIds: [], ...over });
+const body = (over: object = {}) => ({ type: "expense", categoryId: CATEGORY, holdingId: null, remember: true, mode: null, otherIds: [], ...over });
 
 const get = async (id = PAYMENT) => {
   const res = await GET(new Request("http://localhost/"), ctx(id));
@@ -52,7 +52,12 @@ beforeEach(() => {
 
 describe("GET /api/saved-payments/[id]", () => {
   it("says which other payments were sorted the same way", async () => {
-    expect(await get()).toEqual({ status: 200, json: { others: { ids: [OTHER], closed: 0 } } });
+    expect(await get()).toEqual({ status: 200, json: { others: { ids: [OTHER], closed: 0, allByAi: false } } });
+  });
+
+  it("says when the model sorted every other one", async () => {
+    Object.assign(fake.tables.imported_transactions![1]!, { staging_meta: { sorted_by: "ai" } });
+    expect(await get()).toEqual({ status: 200, json: { others: { ids: [OTHER], closed: 0, allByAi: true } } });
   });
 
   it("does not know a payment of someone else, or an id that is not one", async () => {
@@ -77,7 +82,7 @@ describe("POST /api/saved-payments/[id]", () => {
         name: "correct_saved_payments",
         args: {
           p_id: PAYMENT, p_other_ids: [OTHER], p_type: "expense", p_category_id: CATEGORY, p_holding_id: null,
-          p_payee_key: "CORNER SHOP", p_remember: true,
+          p_payee_key: "CORNER SHOP", p_remember: true, p_mode: null,
         },
       },
     ]);
@@ -90,10 +95,20 @@ describe("POST /api/saved-payments/[id]", () => {
     expect(fake.calls[0]!.args.p_other_ids).toEqual([OTHER]);
   });
 
+  it.each(["always", "ask"])("passes on the mode the owner picked: %s", async (mode) => {
+    await post(body({ mode }));
+    expect(fake.calls[0]!.args).toMatchObject({ p_remember: true, p_mode: mode });
+  });
+
+  it("stores no mode for just this time", async () => {
+    await post(body({ remember: false, mode: "always" }));
+    expect(fake.calls[0]!.args).toMatchObject({ p_remember: false, p_mode: null });
+  });
+
   it("does not remember a payment that a SIP sorted", async () => {
     Object.assign(fake.tables.imported_transactions![0]!, { staging_meta: { sorted_by: "sip" } });
-    await post();
-    expect(fake.calls[0]!.args.p_remember).toBe(false);
+    await post(body({ mode: "always" }));
+    expect(fake.calls[0]!.args).toMatchObject({ p_remember: false, p_mode: null });
   });
 
   it.each([
@@ -116,7 +131,9 @@ describe("POST /api/saved-payments/[id]", () => {
 
   it("refuses a payment of someone else, and a body it does not know", async () => {
     expect((await post(body(), THEIRS)).status).toBe(404);
-    expect(await post(body({ type: "salary_credit" }))).toMatchObject({ status: 400, json: { error: { code: "invalid_body" } } });
+    for (const over of [{ type: "salary_credit" }, { mode: "once" }]) {
+      expect(await post(body(over))).toMatchObject({ status: 400, json: { error: { code: "invalid_body" } } });
+    }
     expect(fake.calls).toEqual([]);
   });
 });
