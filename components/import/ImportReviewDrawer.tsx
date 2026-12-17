@@ -86,16 +86,19 @@ function editableRows({ review, edits }: SheetState): ReviewRow[] {
   });
 }
 
-/** The row with the focus or an open list. An open list is not inside its row, so its button tells. */
-function rowInUse(): string | undefined {
-  const control = document.querySelector('li[data-row] [aria-expanded="true"]') ?? document.activeElement;
-  return control?.closest<HTMLElement>("li[data-row]")?.dataset.row;
+/**
+ * What answers may not move: the row with the focus, or every row while a list is open. The list hangs on its row,
+ * so it would slide away under the pointer. It is not inside the row, so its button tells.
+ */
+function rowInUse(): string | "every row" | undefined {
+  if (document.querySelector('li[data-row] [aria-expanded="true"]')) return "every row";
+  return document.activeElement?.closest<HTMLElement>("li[data-row]")?.dataset.row;
 }
 
 /** Shows every row as last loaded, except those the owner touched or is using. */
 function showLatest(sheet: SheetState, inUse: string | undefined): SheetState {
   const { review, latest, edits } = sheet;
-  if (!review) return sheet;
+  if (!review || inUse === "every row") return sheet;
   const used = review.transactions.find((t) => t.id === inUse);
   const state = used && stateIn(edits, used);
   const touched = used && state ? { ...edits, [used.id]: state } : edits;
@@ -322,6 +325,7 @@ function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
       return;
     }
 
+    const { signal } = untilClosed.current;
     try {
       const patchRes = await fetch(`/api/import/batches/${batchId}`, {
         method: "PATCH",
@@ -363,7 +367,8 @@ function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
       }
 
       toast.success(saveResultText((await res.json()) as Extract<CommitOutcome, { status: "saved" }>));
-      onClose();
+      // Closed already, and perhaps another upload is open now.
+      if (!signal.aborted) onClose();
       onCommitted?.();
     } catch {
       toast.error("Save failed. Check your connection and try again. Rows already saved are not added twice.");

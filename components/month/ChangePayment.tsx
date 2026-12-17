@@ -151,7 +151,8 @@ export function ChangePayment({
       {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
 
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={saving || isUnfinished(value)}>
+        {/* Not before the others are known: a save would leave them as they were without a word. */}
+        <Button type="submit" size="sm" disabled={saving || (hasMode && others === "loading") || isUnfinished(value)}>
           {saving ? "Saving…" : "Save"}
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={saving} onClick={onCancel}>

@@ -30,6 +30,8 @@ export function ModeChoices({
             name={id}
             className="size-4"
             checked={value === option}
+            // Clicking the one already selected is a choice too. Until then it can follow the payee.
+            onClick={() => value === option && onChange(option)}
             onChange={() => onChange(option)}
           />
           {MODE_LABELS[option]}
