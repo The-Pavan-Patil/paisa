@@ -1,10 +1,10 @@
 import { SORTED_BY, type SortedBy } from "@/lib/sorting/sortRows";
-import type { Json } from "@/types/database";
+import type { Json, PayeeMode } from "@/types/database";
 
 /**
  * `imported_transactions.staging_meta`: what the upload knew about a row (`own_account`), the rule that sorted
- * it (`sorted_by`) and what the owner decided in the review (`chosen`, `remember`). The save function reads
- * `remember`, and writes what became of a salary row (`salary_outcome`).
+ * it (`sorted_by`) and what the owner decided in the review (`chosen`, `remember`, `mode`). The save function
+ * reads `remember` and `mode`, and writes what became of a salary row (`salary_outcome`).
  */
 function asRecord(meta: unknown): Record<string, unknown> {
   return meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>) : {};
@@ -29,6 +29,11 @@ export function stagingSortedBy(meta: unknown): SortedBy | null {
   return rule ?? (stagingOwnAccount(meta) ? "own_transfer" : null);
 }
 
+/** The model sorted this row, and the owner has not changed it. */
+export function isSortedByAi(meta: unknown): boolean {
+  return stagingSortedBy(meta) === "ai" && !stagingChoice(meta).chosen;
+}
+
 /** What the save made of a salary row. Null for one saved before this was stored. */
 export function stagingSalaryOutcome(meta: unknown): string | null {
   const value = asRecord(meta).salary_outcome;
@@ -41,11 +46,12 @@ export function stagingSalaryOutcome(meta: unknown): string | null {
  */
 export function mergeChoice(
   existing: unknown,
-  c: { chosen: boolean; remember: boolean; sortedBy: SortedBy | null },
+  c: { chosen: boolean; remember: boolean; mode: PayeeMode | null; sortedBy: SortedBy | null },
 ): Json {
   const rest = { ...asRecord(existing) };
   delete rest.fund_name;
   delete rest.requires_fund_name;
   if (c.sortedBy !== "owner") rest.sorted_by = c.sortedBy;
-  return { ...rest, chosen: c.chosen, remember: c.chosen && c.remember } as Json;
+  const remember = c.chosen && c.remember;
+  return { ...rest, chosen: c.chosen, remember, mode: remember ? c.mode : null } as Json;
 }

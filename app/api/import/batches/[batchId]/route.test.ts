@@ -21,7 +21,7 @@ const tx = (id: string, over: object = {}) => ({
 });
 const item = (over: object = {}) => ({
   id: WAITING, resolved_type: "expense", resolved_category: "Food", holding_id: null, chosen: true, remember: true,
-  sorted_by: null, ...over,
+  mode: null, sorted_by: null, ...over,
 });
 
 const get = async () => {
@@ -123,7 +123,7 @@ describe("PATCH /api/import/batches/[batchId]", () => {
       resolved_category_name: "Travel",
       holding_id: null,
       payee_key: "CORNER SHOP",
-      staging_meta: { own_account: false, chosen: true, remember: true, sorted_by: null },
+      staging_meta: { own_account: false, chosen: true, remember: true, mode: null, sorted_by: null },
       review_status: "pending",
     });
   });
@@ -143,6 +143,14 @@ describe("PATCH /api/import/batches/[batchId]", () => {
       group: "ready",
       sorted: { type: "expense", category: "Travel", sure: true, reason: "Your choice" },
     });
+  });
+
+  it("stores the picked mode, and that the model sorted a row", async () => {
+    await patch([item({ mode: "ask" })]);
+    expect(row(WAITING).staging_meta).toMatchObject({ remember: true, mode: "ask" });
+    await patch([item({ chosen: false, remember: false, sorted_by: "ai" })]);
+    expect(row(WAITING).staging_meta).toMatchObject({ chosen: false, mode: null, sorted_by: "ai" });
+    expect(await patch([item({ mode: "once" })])).toMatchObject({ status: 400, json: { error: { code: "invalid_body" } } });
   });
 
   it("sorts a row again when the owner did not choose it, and does not remember it", async () => {

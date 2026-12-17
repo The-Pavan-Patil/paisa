@@ -38,6 +38,8 @@ const patchItemSchema = z.object({
   /** The owner decided this row. One that Paisa sorted is sorted again next time. */
   chosen: z.boolean(),
   remember: z.boolean(),
+  /** Set only when the owner picked one. */
+  mode: z.enum(["always", "ask"]).nullable(),
   /** The rule that sorted it, as the review showed it. */
   sorted_by: z.enum(SORTED_BY).nullable(),
 });
@@ -238,6 +240,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
         staging_meta: mergeChoice(row.staging_meta, {
           chosen: item.chosen,
           remember: item.remember && item.resolved_type !== "salary_credit",
+          mode: item.mode,
           sortedBy: item.sorted_by,
         }),
       },

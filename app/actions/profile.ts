@@ -46,6 +46,26 @@ export async function updateEmployerName(formData: FormData) {
   revalidatePath("/settings");
 }
 
+/** The switch for AI sorting. While it is off, nothing is sent and stored answers are not used. */
+export async function setAiSorting(on: boolean): Promise<{ ok: boolean }> {
+  if (typeof on !== "boolean") return { ok: false };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false };
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({ ai_sorting: on, updated_at: new Date().toISOString() })
+    .eq("id", user.id);
+  if (error) return { ok: false };
+
+  revalidatePath("/settings");
+  return { ok: true };
+}
+
 export async function updateUserName(formData: FormData) {
   const name = String(formData.get("user_name") ?? "").trim();
 

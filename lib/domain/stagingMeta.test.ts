@@ -1,36 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { mergeChoice, stagingChoice, stagingOwnAccount, stagingSalaryOutcome, stagingSortedBy } from "./stagingMeta";
+import { isSortedByAi, mergeChoice, stagingChoice, stagingOwnAccount, stagingSalaryOutcome, stagingSortedBy } from "./stagingMeta";
 
 describe("mergeChoice", () => {
   it("adds the choice, and keeps what the upload stored", () => {
-    expect(mergeChoice({ own_account: true }, { chosen: true, remember: true, sortedBy: null })).toEqual({
+    expect(mergeChoice({ own_account: true }, { chosen: true, remember: true, mode: "ask", sortedBy: null })).toEqual({
       own_account: true,
       chosen: true,
       remember: true,
+      mode: "ask",
       sorted_by: null,
     });
   });
 
+  it("keeps a mode only with a payee to remember", () => {
+    expect(mergeChoice({ mode: "ask" }, { chosen: true, remember: false, mode: "always", sortedBy: null })).toMatchObject({ mode: null });
+    expect(mergeChoice({ mode: "ask" }, { chosen: false, remember: true, mode: "always", sortedBy: null })).toMatchObject({ mode: null });
+    expect(mergeChoice({ mode: "ask" }, { chosen: true, remember: true, mode: null, sortedBy: null })).toMatchObject({ mode: null });
+  });
+
   it("remembers only what the owner chose", () => {
-    expect(mergeChoice({}, { chosen: false, remember: true, sortedBy: "sip" })).toMatchObject({ remember: false });
+    expect(mergeChoice({}, { chosen: false, remember: true, mode: null, sortedBy: "sip" })).toMatchObject({ remember: false });
     const before = { chosen: true, remember: true };
-    expect(mergeChoice(before, { chosen: false, remember: false, sortedBy: "sip" })).toEqual({
+    expect(mergeChoice(before, { chosen: false, remember: false, mode: null, sortedBy: "sip" })).toEqual({
       chosen: false,
       remember: false,
+      mode: null,
       sorted_by: "sip",
     });
   });
 
   it("keeps the rule under the owner's choice", () => {
     const stored = { sorted_by: "reversal" };
-    const owner = { chosen: true, remember: false, sortedBy: "owner" as const };
+    const owner = { chosen: true, remember: false, mode: null, sortedBy: "owner" as const };
     expect(mergeChoice(stored, owner)).toMatchObject({ sorted_by: "reversal" });
-    expect(mergeChoice({}, owner)).toEqual({ chosen: true, remember: false });
-    expect(mergeChoice(stored, { chosen: false, remember: false, sortedBy: "sip" })).toMatchObject({ sorted_by: "sip" });
+    expect(mergeChoice({}, owner)).toEqual({ chosen: true, remember: false, mode: null });
+    expect(mergeChoice(stored, { chosen: false, remember: false, mode: null, sortedBy: "sip" })).toMatchObject({ sorted_by: "sip" });
   });
 
   it("drops the fund name of older uploads, and starts again from anything that is not an object", () => {
-    const choice = { chosen: true, remember: false };
+    const choice = { chosen: true, remember: false, mode: null };
     const change = { ...choice, sortedBy: "owner" as const };
     expect(mergeChoice({ requires_fund_name: true, fund_name: "Example" }, change)).toEqual(choice);
     for (const broken of [null, "text", [1]]) expect(mergeChoice(broken, change)).toEqual(choice);
@@ -47,6 +55,16 @@ describe("stagingSortedBy", () => {
   it("reads an own transfer from before rules were stored", () => {
     expect(stagingSortedBy({ own_account: true })).toBe("own_transfer");
     expect(stagingSortedBy({ own_account: false })).toBeNull();
+  });
+});
+
+describe("isSortedByAi", () => {
+  it("is true until the owner chooses", () => {
+    expect(isSortedByAi({ sorted_by: "ai", chosen: false })).toBe(true);
+    expect(isSortedByAi({ sorted_by: "ai" })).toBe(true);
+    expect(isSortedByAi({ sorted_by: "ai", chosen: true })).toBe(false);
+    expect(isSortedByAi({ sorted_by: "known_name" })).toBe(false);
+    expect(isSortedByAi(null)).toBe(false);
   });
 });
 

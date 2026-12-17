@@ -30,6 +30,10 @@ export const MODE_LABELS: Record<ModeChoice, string> = {
   ask: "Ask each time",
 };
 
+/** Shown where AI sorting can be turned on. `lib/ai/outgoing.ts` decides what is sent, so keep the two in step. */
+export const AI_SENT_TEXT =
+  "Paisa sends each payee's name, the rounded amount, the day of the month, how it was paid, how many payments there were, and your category names. Never UPI IDs, account numbers, notes or your own name.";
+
 /** What the upload route returns. */
 export type UploadResult = {
   batchId: string;
