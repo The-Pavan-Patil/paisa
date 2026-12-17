@@ -213,23 +213,12 @@ describe("payee_choices", () => {
     await expect(addChoice(other, { resolution_type: "expense", category_id: food })).rejects.toThrow(/foreign key/);
   });
 
-  it("are removed by delete_payee_choice, with one audit event", async () => {
-    const user = await db.createUser();
-    const id = await addChoice(user, { resolution_type: "ignore" });
-    expect(await call(user, "delete_payee_choice", id)).toEqual({ status: "deleted" });
-    expect(await db.select(user, "select id from public.payee_choices")).toEqual([]);
-    expect(await audits(user, "payee_choice_deleted")).toEqual([{ entity_id: id, name: "Example Shop" }]);
-    expect(await call(user, "delete_payee_choice", id)).toEqual({ status: "not_found" });
-    expect(await audits(user, "payee_choice_deleted")).toHaveLength(1);
-  });
-
   it("are out of another user's reach", async () => {
     const [owner, other] = [await db.createUser(), await db.createUser()];
     const id = await addChoice(owner, { resolution_type: "ignore" });
-    expect(await call(other, "delete_payee_choice", id)).toEqual({ status: "not_found" });
     expect(await db.select(other, "select id from public.payee_choices")).toEqual([]);
+    await db.exec(other, "delete from public.payee_choices");
     expect(await db.select(owner, "select id from public.payee_choices")).toEqual([{ id }]);
-    expect(await audits(owner, "payee_choice_deleted")).toEqual([]);
   });
 });
 

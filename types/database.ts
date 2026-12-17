@@ -34,6 +34,12 @@ export type ImportResolutionType =
   | "investment_debit"
   | "own_transfer";
 
+/** "always" sorts the payee's rows. "ask" only offers the last choice. */
+export type PayeeMode = "always" | "ask";
+
+/** What the model said about a payee. "removed": the owner removed it, so it is never asked again. */
+export type PayeeAnswerKind = "category" | "investment" | "own_transfer" | "cannot_tell" | "removed";
+
 export type HoldingType = "fund" | "fd" | "gold" | "other";
 export type GoldPurity = "24K" | "22K" | "18K";
 
@@ -47,6 +53,7 @@ export interface Database {
           full_name: string | null;
           employer_name: string | null;
           default_salary_paise: number | null;
+          ai_sorting: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -56,6 +63,7 @@ export interface Database {
           full_name?: string | null;
           employer_name?: string | null;
           default_salary_paise?: number | null;
+          ai_sorting?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -65,6 +73,7 @@ export interface Database {
           full_name?: string | null;
           employer_name?: string | null;
           default_salary_paise?: number | null;
+          ai_sorting?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -362,6 +371,7 @@ export interface Database {
           opening_balance_paise: number | null;
           closing_balance_paise: number | null;
           statement_check: Json;
+          account_holder: string | null;
           fetched_at: string;
           committed_at: string | null;
           status: ImportBatchStatus;
@@ -383,6 +393,7 @@ export interface Database {
           opening_balance_paise?: number | null;
           closing_balance_paise?: number | null;
           statement_check?: Json;
+          account_holder?: string | null;
           fetched_at?: string;
           committed_at?: string | null;
           status?: ImportBatchStatus;
@@ -404,6 +415,7 @@ export interface Database {
           opening_balance_paise?: number | null;
           closing_balance_paise?: number | null;
           statement_check?: Json;
+          account_holder?: string | null;
           fetched_at?: string;
           committed_at?: string | null;
           status?: ImportBatchStatus;
@@ -590,6 +602,7 @@ export interface Database {
           resolution_type: ImportResolutionType;
           category_id: string | null;
           holding_id: string | null;
+          mode: PayeeMode | null;
           updated_at: string;
         };
         Insert: {
@@ -601,6 +614,7 @@ export interface Database {
           resolution_type: ImportResolutionType;
           category_id?: string | null;
           holding_id?: string | null;
+          mode?: PayeeMode | null;
           updated_at?: string;
         };
         Update: {
@@ -612,7 +626,44 @@ export interface Database {
           resolution_type?: ImportResolutionType;
           category_id?: string | null;
           holding_id?: string | null;
+          mode?: PayeeMode | null;
           updated_at?: string;
+        };
+        Relationships: [];
+      };
+      payee_answers: {
+        Row: {
+          id: string;
+          user_id: string;
+          payee_key: string;
+          label: string;
+          kind: PayeeAnswerKind;
+          category_id: string | null;
+          confidence: number | null;
+          model: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          payee_key: string;
+          label: string;
+          kind: PayeeAnswerKind;
+          category_id?: string | null;
+          confidence?: number | null;
+          model?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          payee_key?: string;
+          label?: string;
+          kind?: PayeeAnswerKind;
+          category_id?: string | null;
+          confidence?: number | null;
+          model?: string | null;
+          created_at?: string;
         };
         Relationships: [];
       };
@@ -707,6 +758,7 @@ export interface Database {
           p_holding_id: string | null;
           p_payee_key: string | null;
           p_remember: boolean;
+          p_mode?: PayeeMode | null;
         };
         Returns:
           | { status: "corrected"; changed: number; closed_others: number; remembered: boolean }
@@ -714,6 +766,14 @@ export interface Database {
           | { status: "month_closed"; months: string[] }
           | { status: "category_needed" }
           | { status: "holding_needed" };
+      };
+      set_payee_mode: {
+        Args: { p_direction: "credit" | "debit"; p_payee_key: string; p_mode: PayeeMode };
+        Returns: { status: "saved" } | { status: "not_found" };
+      };
+      forget_payee: {
+        Args: { p_direction: "credit" | "debit"; p_payee_key: string };
+        Returns: { status: "forgotten" } | { status: "not_found" };
       };
       delete_payee_choice: {
         Args: { p_id: string };
