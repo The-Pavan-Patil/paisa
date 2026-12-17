@@ -109,6 +109,12 @@ describe("POST /api/import/batches/[batchId]/ask", () => {
       expect(await round()).toEqual({ status: "no_name", answered: 0, skip: [], left: 5 });
     });
 
+    it.each(["Testy", "annu99", "Test U"])("when Settings only has a short name (%j), and the statement none", async (name) => {
+      fake.tables.import_batches![0]!.account_holder = null;
+      fake.tables.profiles![0]!.full_name = name;
+      expect(await round()).toMatchObject({ status: "no_name", answered: 0 });
+    });
+
     it("when nothing waits for an answer", async () => {
       for (const row of fake.tables.imported_transactions!) row.review_status = "imported";
       expect(await round(["TEA STALL"])).toEqual({ status: "ok", answered: 0, skip: [], left: 0 });
@@ -154,10 +160,12 @@ describe("POST /api/import/batches/[batchId]/ask", () => {
     expect(JSON.stringify(question)).not.toMatch(/TEST|USER|SPELLING|SOMEONE|LUNCH|400005/i);
   });
 
-  it("needs only one of the two names", async () => {
+  it("needs only one of the two names, as long as it is a full one", async () => {
+    fake.tables.profiles![0]!.full_name = "Testy";
+    expect(await round()).toMatchObject({ status: "ok", answered: 3 });
     fake.tables.import_batches![0]!.account_holder = null;
     fake.tables.profiles![0]!.full_name = "Test User";
-    expect(await round()).toMatchObject({ status: "ok", answered: 3 });
+    expect(await round()).toMatchObject({ status: "ok", answered: 2, left: 0 });
   });
 
   it("asks only about the waiting payments of this upload", async () => {

@@ -105,7 +105,7 @@ describe("POST /api/import/upload", () => {
     stubs.rpc.mockResolvedValue({ data: { batch_id: "b", total: 15, new: 15, repeats: 0, waiting: [] }, error: null });
     await upload(buildHdfcWorkbook({ ...december, holder: "MR. A B EXAMPLE", txns: DECEMBER }));
     await upload(buildHdfcWorkbook({ ...december, holder: "", txns: DECEMBER }));
-    expect(stubs.rpc.mock.calls.map(([, args]) => args.p_batch.account_holder)).toEqual(["MR. A B EXAMPLE", null]);
+    expect(stubs.rpc.mock.calls.map(([, args]) => args.p_batch.account_holder)).toEqual(["A B EXAMPLE", null]);
   });
 
   it("refuses an HDFC file with no transactions, and stores nothing", async () => {

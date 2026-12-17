@@ -44,6 +44,11 @@ describe("outgoingFacts", () => {
     ["a mandate that is only a number", "ACH D- T0001-ABC123"],
     // The mask hid the UPI ID, so the name seems to run until the @ in the note.
     ["a note with an @ in it", "UPI-CORNER SHOP-XXXX4321-EXMP0000001-400005-LUNCH WITH RAVI-HOME@EXAMPLE"],
+    ["a note with an @ in it, without a bank code", "UPI-CORNER SHOP-CORNERSHOP-EXAMPLE-400005123456-LUNCH WITH RAVI-R@EXAMPLE"],
+    ["a NEFT payment without a bank code, where the note can be the name", "NEFT DR-A FRIEND-LUNCH WITH RAVI-N123"],
+    ["an IMPS payment without a reference", "IMPS-A FRIEND-LUNCH WITH RAVI-EXMP-XXXXXXX1234-X"],
+    ["a name of which only a letter or two is left", "UPI-D-MART-R@EXAMPLE-EXMP0000001-1-X"],
+    ["an initial that is left of the owner's name", "UPI-K TEST USER-R@EXAMPLE-EXMP0000001-1-X"],
   ])("sends nothing for %s", (_name, text) => {
     expect(outgoingFacts([debit(text)], OWN)).toBeNull();
   });
@@ -73,6 +78,33 @@ describe("outgoingFacts", () => {
     const mission = debit("UPI-CITY MISSION-R@EXAMPLE-EXMP0000001-1-X");
     expect(outgoingFacts([mission], ["MISS TEST USER"])).toMatchObject({ other_party: "CITY MISSION" });
     expect(outgoingFacts([debit("UPI-RAMSEN-R@EXAMPLE-EXMP0000001-1-X")], ["RAM SEN"])).toBeNull();
+  });
+
+  describe("finds the owner's name", () => {
+    const left = (name: string, own: string) =>
+      outgoingFacts([debit(`UPI-${name}-R@EXAMPLE-EXMP0000001-1-X`)], [own])?.other_party ?? null;
+
+    it.each([
+      ["cut short by the bank", "VENKATESH SUBRAM", "MR VENKATESH SUBRAMANIAN"],
+      ["shortened", "VENKAT SUBRAMANIAN", "MR VENKATESH SUBRAMANIAN"],
+      ["split in two", "VENKATESH SUBRA MANIAN", "MR VENKATESH SUBRAMANIAN"],
+      ["split and cut short", "VENKATESH SUBRA MANI", "MR VENKATESH SUBRAMANIAN"],
+      ["with one word in two", "SAI KUMAR REDDY", "MR SAIKUMAR REDDY"],
+      ["with two words in one", "SAIKUMAR REDDY", "MR SAI KUMAR REDDY"],
+      ["joined in another order", "SENRAM", "MR RAM SEN"],
+      ["joined without the initial", "RAMSEN", "MR RAM K SEN"],
+      ["joined with the initial", "RAMKSEN", "MR RAM K SEN"],
+      ["joined and cut short", "VENKATESHSUBRA", "MR VENKATESH SUBRAMANIAN"],
+    ])("%s", (_how, name, own) => {
+      expect(left(name, own)).toBeNull();
+      expect(left(`${name} STORES`, own)).toBe("STORES");
+    });
+
+    it("and leaves other names alone", () => {
+      expect(left("RAVI KUMAR TRADERS", "MR ASHOK KUMAR")).toBe("RAVI TRADERS");
+      expect(left("SAI TRADERS", "MR SAIKUMAR REDDY")).toBe("SAI TRADERS");
+      expect(left("ROOM SERVICE", "MR OM SEN")).toBe("ROOM SERVICE");
+    });
   });
 
   it.each([
@@ -106,7 +138,7 @@ describe("answerOptions", () => {
   const options = (names: string[], own = OWN) => answerOptions(names.map((name, i) => ({ id: `c${i}`, name })), own);
 
   it("offers only safe categories", () => {
-    const names = ["Food", "other", "Pets", "Mum 9876543210", "User's trips", "me@example", "Investment", "cannot tell"];
+    const names = ["Food", "other", "Pets", "Mum 9876543210", "Mum 98 76 54", "Flat 987-654", "User's trips", "me@example", "Investment", "cannot tell"];
     expect(options(names).map((o) => o.label)).toEqual(["Food", "Pets", "Investment", "Own transfer", "Cannot tell"]);
   });
 
@@ -125,6 +157,11 @@ describe("answerOptions", () => {
 
   it("describes only the categories it knows", () => {
     expect(options(["constructor"])[0]).toMatchObject({ description: "Spending the owner calls this" });
+  });
+
+  it("leaves out the owner's name also when it is split or short, and always keeps a common category", () => {
+    const names = ["Rent", "Sai Kumar", "Saikum personal", "Trips"];
+    expect(options(names, ["SAIKUMAR RENTALA"]).map((o) => o.label).slice(0, -3)).toEqual(["Rent", "Trips"]);
   });
 
   it("does not take the 's of a category for the owner's initial", () => {

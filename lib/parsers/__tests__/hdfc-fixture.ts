@@ -31,10 +31,13 @@ export function buildHdfcWorkbook(o: {
   summary?: boolean;
   /** HDFC prints it in a cell of its own, without a label. */
   holder?: string;
+  /** The lines under it, such as the address. */
+  address?: string[];
 }): Buffer {
   const rows: unknown[][] = [
     row({ 0: "HDFC BANK Ltd." }),
     row({ 0: o.holder }),
+    ...(o.address ?? []).map((line) => row({ 0: line })),
     row({ 0: `Statement From  :  ${o.from}         To  :  ${o.to}` }),
     row({}),
     ["Date", "Narration", "Chq./Ref.No.", "Value Dt", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance"],

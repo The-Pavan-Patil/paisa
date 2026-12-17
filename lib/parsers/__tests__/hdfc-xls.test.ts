@@ -203,12 +203,29 @@ describe("parseHdfcXls on the real HDFC layout", () => {
   });
 
   describe("account holder", () => {
-    it.each(["MR. A B EXAMPLE", "MRS A B EXAMPLE", "MS. A B EXAMPLE", "DR A B EXAMPLE"])(
-      "is read from a cell of its own: %s",
-      (holder) => {
-        expect(parseHdfcXls(buildHdfcWorkbook({ ...base, holder })).accountHolder).toBe(holder);
+    const holderOf = (holder: string, ...address: string[]) =>
+      parseHdfcXls(buildHdfcWorkbook({ ...base, holder, address })).accountHolder;
+
+    it.each(["MR.", "MRS", "MS.", "MISS", "DR", "SMT", "SMT.", "SHRI", "M/S", "M/S."])(
+      "is read from a cell of its own, without its title: %s",
+      (title) => {
+        expect(holderOf(`${title} A B EXAMPLE`, "FLAT 4 EXAMPLE HEIGHTS", "DR EXAMPLE ROAD")).toBe("A B EXAMPLE");
       },
     );
+
+    it.each([
+      "DR EXAMPLE ROAD", "DR. EXAMPLE RD WORLI", "SHRI EXAMPLE NAGAR", "MS EXAMPLE STREET", "DR EXAMPLE MARG",
+      "SHRI EXAMPLE APARTMENTS", "DR EXAMPLE SALAI", "SHRI EXAMPLE CHOWK", "DR EXAMPLE, PUNE", "SHRI EXAMPLE 411001",
+    ])("is not a line of the address: %s", (line) => {
+      expect(holderOf("A B EXAMPLE", "FLAT 4 EXAMPLE HEIGHTS", line)).toBe("");
+    });
+
+    it("is read from its own label, and from no other", () => {
+      expect(holderOf("Customer Name : MRS A B EXAMPLE")).toBe("A B EXAMPLE");
+      expect(holderOf("Account Holder Name: A B EXAMPLE")).toBe("A B EXAMPLE");
+      expect(holderOf("MRS A B EXAMPLE", "Branch Name : CAMP PUNE", "Nominee Name : SOMEONE ELSE")).toBe("A B EXAMPLE");
+      expect(holderOf("A B EXAMPLE", "Branch Name : CAMP PUNE", "Nominee Name : SOMEONE ELSE")).toBe("");
+    });
 
     it("is empty when no cell has a title, and is never taken from a transaction", () => {
       const txns = [{ date: "18/11/26", text: "MR SOMEONE ELSE", withdrawal: 5 }];

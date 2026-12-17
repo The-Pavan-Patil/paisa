@@ -39,7 +39,14 @@ export async function loadCategories(supabase: DbClient, userId: string) {
   return data ?? [];
 }
 
-/** The names that must not be sent. One without a letter cannot be found in a payee, so it is not known. */
+const wordsOf = (name: string | null | undefined) =>
+  normalizeText(withoutTitle(name ?? "")).split(" ").filter((w) => /[A-Z]/.test(w));
+
+/**
+ * The names that must not be sent, or none when the owner's full name is not known. The name in Settings can be
+ * a nickname, so without the one in the statement it needs two whole words. One without a letter, or in another
+ * script, cannot be found in a payee.
+ */
 export async function loadOwnNames(
   supabase: DbClient,
   userId: string,
@@ -47,9 +54,10 @@ export async function loadOwnNames(
 ): Promise<string[]> {
   const { data, error } = await supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle();
   if (error) throw new Error(error.message);
-  return [accountHolder, data?.full_name].filter(
-    (name): name is string => !!name && /[A-Z]/.test(normalizeText(withoutTitle(name))),
-  );
+  const holder = wordsOf(accountHolder);
+  const chosen = wordsOf(data?.full_name);
+  const isKnown = holder.length > 0 || chosen.filter((w) => w.length > 1).length >= 2;
+  return isKnown ? [holder, chosen].filter((words) => words.length).map((words) => words.join(" ")) : [];
 }
 
 /** No payee has this in its name. */

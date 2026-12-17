@@ -150,7 +150,7 @@ describe("aiProgressText", () => {
     [{ state: "working", left: 1 }, "Sorting 1 new payee…"],
     [{ state: "stopped", left: 12 }, "12 payees could not be sorted by AI."],
     [{ state: "stopped", left: 1 }, "1 payee could not be sorted by AI."],
-    [{ state: "no_name", left: 3 }, "3 payees could not be sorted by AI, because Paisa does not know your name. Add it in Settings."],
+    [{ state: "no_name", left: 3 }, "3 payees could not be sorted by AI, because Paisa does not know your full name. Add it in Settings."],
     [{ state: "done", left: 0 }, null],
   ] satisfies [AskProgress, string | null][])("says how the sorting goes: %j", (progress, text) => {
     expect(aiProgressText(progress)).toBe(text);

@@ -118,15 +118,26 @@ export function cleanMerchantName(narrationRaw: string): string {
   return titleCase(raw.slice(0, 80)) || "Unknown";
 }
 
-/** HDFC prints the name in a cell of its own with a title, and no label. Other exports have a label. */
+const HOLDER_TITLE = /^(?:MR|MRS|MS|MISS|DR|SMT|SHRI|M\/S)(?:\.\s*|\s+)(?=\S)/i;
+const HOLDER_LABEL = /^(?:customer|account(?:\s+holder)?)\s*name\s*:\s*/i;
+/** Streets and buildings are named after people, with their titles: "DR EXAMPLE ROAD". */
+const ADDRESS =
+  /[\d,]|\b(?:ROAD|RD|STREET|ST|MARG|PATH|SALAI|NAGAR|CHOWK|CIRCLE|CROSS|LANE|COLONY|LAYOUT|SOCIETY|CHS|APARTMENTS?|APTS?|TOWERS?|HEIGHTS|BUILDING|BLDG|BHAVAN|BHAWAN|HOUSE|COMPLEX|PLAZA|ENCLAVE|SECTOR|BLOCK|FLOOR|FLAT|BRANCH)\b/i;
+
+/**
+ * The account holder's name without its title, or "". HDFC prints it in a cell of its own with a title, and no
+ * label. Other exports have a label. A wrong name here is worse than none: the filter for what leaves the app
+ * would look for the wrong one.
+ */
 function extractAccountHolder(rows: unknown[][], headerIdx: number): string {
-  const head = rows.slice(0, 25).map((r) => r.map(cellStr).join(" ")).join("\n");
-  const m =
-    head.match(/(?:customer\s*name|account\s*name)\s*:\s*([^\n\r|]+)/i) ||
-    head.match(/name\s*:\s*([A-Za-z][A-Za-z\s.'-]{2,60})/i);
-  if (m?.[1]) return m[1].trim();
-  const cells = rows.slice(0, Math.max(headerIdx, 0)).flatMap((r) => r.map(cellStr));
-  return cells.find((c) => /^(?:MR|MRS|MS|DR)(?:\.\s*|\s+)\S/i.test(c)) ?? "";
+  const head = rows.slice(0, Math.max(headerIdx, 0)).map((r) => r.map(cellStr));
+  for (const cells of head) {
+    const at = cells.findIndex((c) => HOLDER_LABEL.test(c));
+    const value = at < 0 ? "" : cells[at]!.replace(HOLDER_LABEL, "") || cells.slice(at + 1).find(Boolean);
+    if (value) return value.replace(HOLDER_TITLE, "");
+  }
+  const holder = head.flat().find((c) => HOLDER_TITLE.test(c) && !ADDRESS.test(c));
+  return holder?.replace(HOLDER_TITLE, "") ?? "";
 }
 
 function extractStatementRange(rows: unknown[][]): { from: string; to: string } {

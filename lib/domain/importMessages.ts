@@ -140,7 +140,7 @@ export function aiProgressText({ state, left }: AskProgress): string | null {
     case "stopped":
       return `${left} ${payees} could not be sorted by AI.`;
     case "no_name":
-      return `${left} ${payees} could not be sorted by AI, because Paisa does not know your name. Add it in Settings.`;
+      return `${left} ${payees} could not be sorted by AI, because Paisa does not know your full name. Add it in Settings.`;
     case "done":
       return null;
   }

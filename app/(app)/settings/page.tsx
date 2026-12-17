@@ -58,7 +58,12 @@ export default async function SettingsPage() {
                 name="user_name"
                 placeholder="How you appear in the app"
                 defaultValue={profile?.full_name ?? ""}
+                aria-describedby="user_name_about"
               />
+              <p id="user_name_about" className="text-zinc-500">
+                Use your full name, as the bank has it. Paisa then knows transfers between your own accounts, and never
+                sends your name to AI.
+              </p>
             </div>
             <SubmitButton size="sm" variant="outline" pendingLabel="Saving…">
               Save user name

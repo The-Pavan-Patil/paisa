@@ -20,8 +20,8 @@ export type OutgoingFacts = {
 /** The bank can put a note or a name anywhere in a text with another layout, so nothing of it is sent. */
 const LAYOUTS: [RegExp, OutgoingFacts["how"]][] = [
   [/^UPI-/i, "UPI"],
-  [/^IMPS-/i, "IMPS"],
-  [/^NEFT\s+(?:CR|DR)-/i, "NEFT"],
+  [/^IMPS-\d+-/i, "IMPS"],
+  [/^NEFT\s+(?:CR|DR)-[A-Z]{4}0[A-Z0-9]{6}-/i, "NEFT"],
   [/^POS\b/i, "card at a shop"],
   [/^ACH\s+D-/i, "automatic debit mandate"],
 ];
@@ -32,15 +32,45 @@ const SHOP_QR =
 const BANK_CODE = /(?:^|-)\s*[A-Z]{4}0[A-Z0-9]{6}\s*(?:-|$)/i;
 const MASKED = /X{4,}|\*|^X{2,}$/i;
 const UNSAFE = /@|\p{Nd}{4}/u;
+/** In words of the owner's name. A shorter start, such as "SAI", is a word of many other names. */
+const MIN_PART = 4;
+const MAX_SPLIT = 4;
 
-/** Whether a word gives away one of these names, also when it is joined to others: "TESTUSER". Null without a name. */
-function ownWordTest(ownNames: string[]): ((word: string) => boolean) | null {
-  const names = ownNames
-    .map((name) => normalizeText(withoutTitle(name)).split(" ").filter((w) => /[A-Z]/.test(w)))
-    .filter((words) => words.length);
-  if (!names.length) return null;
-  const own = names.flatMap((words) => [...words, words.join("")]);
-  return (word) => own.some((o) => word === o || (o.length >= 4 && word.includes(o)));
+/** Whether the text is these words and nothing else, written together in any order. */
+function isMadeOf(text: string, words: string[]): boolean {
+  const ends = new Set([0]);
+  for (let at = 0; at < text.length; at++) {
+    if (ends.has(at)) for (const w of words) if (text.startsWith(w, at)) ends.add(at + w.length);
+  }
+  return ends.has(text.length);
+}
+
+/**
+ * Takes the owner's name out of these words. The bank cuts names short, joins them and splits them, and prints
+ * them in any order: "VENKATESH SUBRAM", "TESTUSER", "SAI KUMAR" for Saikumar. Null without a name to look for.
+ */
+function ownNameFilter(ownNames: string[]): ((words: string[]) => string[]) | null {
+  const own = ownNames.flatMap((name) => normalizeText(withoutTitle(name)).split(" ").filter((w) => /[A-Z]/.test(w)));
+  if (!own.length) return null;
+
+  const initials = own.filter((w) => w.length === 1);
+  const long = own.filter((w) => w.length >= MIN_PART);
+  const isOwn = (text: string) =>
+    initials.includes(text) ||
+    // "RAMKSEN". Only initials together, such as "KA", can be anything.
+    (own.some((w) => w.length > 1 && text.includes(w)) && isMadeOf(text, own)) ||
+    (text.length >= MIN_PART && long.some((w) => w.startsWith(text)));
+
+  return (words) => {
+    const drop = new Set<number>();
+    words.forEach((word, i) => {
+      if (isOwn(word) || long.some((w) => word.includes(w))) drop.add(i);
+      for (let end = i + 2; end <= Math.min(i + MAX_SPLIT, words.length); end++) {
+        if (isOwn(words.slice(i, end).join(""))) for (let at = i; at < end; at++) drop.add(at);
+      }
+    });
+    return words.filter((_, i) => !drop.has(i));
+  };
 }
 
 /** The part of the bank's text that names the payee, or null when that is not certain. */
@@ -49,9 +79,10 @@ function nameText(text: string, how: OutgoingFacts["how"]): string | null {
   if (how === "card at a shop" || how === "automatic debit mandate") {
     return text.includes("@") ? null : (key?.split(" ").slice(1).join(" ") ?? null);
   }
-  // With a bank code in the name, it ran on into parts that are not the name, perhaps as far as the note.
-  if (!name || BANK_CODE.test(name)) return null;
+  if (!name) return null;
   const parts = name.split("-");
+  // With a bank code or a reference after the name, it ran on into other parts, perhaps as far as the note.
+  if (BANK_CODE.test(name) || parts.slice(1).some((p) => /\d{4}/.test(p))) return null;
   // A UPI ID can have a dash and cannot have a space, so a last part without one may be the start of the ID.
   while (parts.length > 1 && (how !== "UPI" || !/\s/.test(parts.at(-1)!.trim()))) parts.pop();
   return parts.join(" ");
@@ -59,9 +90,9 @@ function nameText(text: string, how: OutgoingFacts["how"]): string | null {
 
 /** What is sent about the rows of one payee, or null when nothing may be sent. */
 export function outgoingFacts(rows: SortableRow[], ownNames: string[]): OutgoingFacts | null {
-  const isOwn = ownWordTest(ownNames);
+  const withoutOwn = ownNameFilter(ownNames);
   const latest = rows.reduce<SortableRow | undefined>((a, b) => (a && a.date > b.date ? a : b), undefined);
-  if (!isOwn || !latest) return null;
+  if (!withoutOwn || !latest) return null;
 
   const text = latest.narration.trim();
   const how = LAYOUTS.find(([layout]) => layout.test(text))?.[1];
@@ -69,11 +100,10 @@ export function outgoingFacts(rows: SortableRow[], ownNames: string[]): Outgoing
   if (!how || name === null) return null;
 
   const kept = name.split(/\s+/).filter((t) => !t.includes("@") && !MASKED.test(t) && !/\d/.test(t));
-  const party = normalizeText(kept.join(" "))
-    .split(" ")
-    .filter((w) => w && !isOwn(w))
-    .join(" ");
-  if (!party || UNSAFE.test(party)) return null;
+  const words = withoutOwn(normalizeText(kept.join(" ")).split(" ").filter(Boolean));
+  const party = words.join(" ");
+  // From a letter or two the model can only guess, and its answer would be applied.
+  if (!words.some((w) => w.length >= 3) || UNSAFE.test(party)) return null;
 
   return {
     money: "out",
@@ -131,10 +161,15 @@ const NOT_OFFERED = new Set(["other", ...NOT_CATEGORIES.map((o) => o.label.toLow
 
 /** The owner's expense categories, without any that says something about a person, and three that are not spending. */
 export function answerOptions(categories: { id: string; name: string }[], ownNames: string[]): Option[] {
-  const isOwn = ownWordTest(ownNames) ?? (() => false);
+  const withoutOwn = ownNameFilter(ownNames) ?? ((words) => words);
   const safe = categories.filter(({ name }) => {
-    if (NOT_OFFERED.has(name.trim().toLowerCase()) || UNSAFE.test(name)) return false;
-    return !normalizeText(name).split(" ").some((w) => w.length > 1 && isOwn(w));
+    const known = name.trim().toLowerCase();
+    if (NOT_OFFERED.has(known)) return false;
+    if (DESCRIPTIONS.has(known)) return true; // says nothing about a person
+    if (name.includes("@") || (name.match(/\p{Nd}/gu)?.length ?? 0) >= 4) return false;
+    // A letter alone is more often the end of "Kid's" than an initial.
+    const words = normalizeText(name).split(" ").filter((w) => w.length > 1);
+    return withoutOwn(words).length === words.length;
   });
   return [
     ...safe.map(({ id, name }): Option => {
