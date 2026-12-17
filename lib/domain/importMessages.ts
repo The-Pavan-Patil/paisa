@@ -1,3 +1,4 @@
+import type { AskProgress } from "@/lib/domain/askLoop";
 import type { StatementCheck } from "@/lib/domain/statementCheck";
 import type { CommitOutcome, SalaryResult } from "@/lib/domain/statementImportCommit";
 import { formatPaise } from "@/lib/money";
@@ -128,6 +129,21 @@ export function reviewCountText(c: { save: number; leaveOut: number; needYou: nu
   const parts = [`${ticked.filter(Boolean).join(", ") || "Nothing ticked yet"}.`];
   if (c.needYou) parts.push(`${c.needYou} still ${c.needYou === 1 ? "needs" : "need"} you.`);
   return parts.join(" ");
+}
+
+/** How the sorting by AI goes, above the rows. Null when there is nothing to say. */
+export function aiProgressText({ state, left }: AskProgress): string | null {
+  const payees = `payee${left === 1 ? "" : "s"}`;
+  switch (state) {
+    case "working":
+      return `Sorting ${left} new ${payees}…`;
+    case "stopped":
+      return `${left} ${payees} could not be sorted by AI.`;
+    case "no_name":
+      return `${left} ${payees} could not be sorted by AI, because Paisa does not know your name. Add it in Settings.`;
+    case "done":
+      return null;
+  }
 }
 
 function paymentsText(n: number, other = ""): string {

@@ -1,24 +1,27 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ModeChoices } from "@/components/import/ModeChoices";
 import { SortFields, type CategoryRow } from "@/components/import/SortFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { HoldingRow } from "@/lib/domain/holdings";
 import { salaryQuestionText, sortedAsText } from "@/lib/domain/importMessages";
 import { isUnfinished, rowAccessText, type RowAccess, type ReviewGroup } from "@/lib/domain/importReview";
-import type { RowState } from "@/lib/domain/reviewEdits";
+import { isAsSorted, modeOf, modeOptions, type RowState } from "@/lib/domain/reviewEdits";
+import { isSortedByAi } from "@/lib/domain/stagingMeta";
 import type { SalaryChoice } from "@/lib/domain/statementImportCommit";
 import { formatPaise } from "@/lib/money";
 import { formatDay } from "@/lib/month";
 import type { Sorted } from "@/lib/sorting/sortRows";
 import { cn } from "@/lib/utils";
-import type { Database } from "@/types/database";
+import type { Database, PayeeMode } from "@/types/database";
 
 /** A statement row as the review route returns it. `sorted` is null once it is saved, left out or a repeat. */
 export type TxRow = Database["public"]["Tables"]["imported_transactions"]["Row"] & {
   sorted: Sorted | null;
   payeeKey: string | null;
+  mode: PayeeMode | null;
   group: ReviewGroup;
 };
 
@@ -32,7 +35,6 @@ export function ImportReviewRow({
   holdings,
   question,
   disabled,
-  canRemember,
   onChange,
   onAnswer,
   onAddHolding,
@@ -47,14 +49,12 @@ export function ImportReviewRow({
   /** Set when a save stopped because the month's salary is another amount. */
   question?: SalaryQuestion;
   disabled: boolean;
-  canRemember: boolean;
   onChange: (change: Partial<RowState>) => void;
   onAnswer: (choice: SalaryChoice) => void;
   onAddHolding: () => void;
   onUpdateSip: () => void;
 }) {
   const ref = useRef<HTMLLIElement>(null);
-  const id = useId();
   const [changing, setChanging] = useState(row.group === "needs_you");
   const locked = access !== "editable" || state === null;
 
@@ -68,9 +68,12 @@ export function ImportReviewRow({
   const holdingId = state ? state.holdingId : row.holding_id;
   const detail = category ?? holdings.find((h) => h.id === holdingId)?.name;
   const accessText = rowAccessText(access, row.txn_date);
+  const asSorted = state !== null && row.sorted !== null && isAsSorted({ state, sorted: row.sorted });
+  const byAi = state === null ? isSortedByAi(row.staging_meta) : asSorted && row.sorted?.by === "ai";
+  const decided = state?.chosen ? { mode: row.mode, state } : null;
 
   return (
-    <li ref={ref} className={cn("flex items-start gap-2 p-3 text-xs", locked && "bg-zinc-50 text-zinc-500")}>
+    <li ref={ref} data-row={row.id} className={cn("flex items-start gap-2 p-3 text-xs", locked && "bg-zinc-50 text-zinc-500")}>
       <input
         id={`save-${row.id}`}
         type="checkbox"
@@ -95,7 +98,13 @@ export function ImportReviewRow({
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-zinc-600">
             {changing && !locked ? null : <span>{sortedAsText(type, detail)}</span>}
-            {state?.chosen || !row.sorted?.reason ? null : <span className="text-zinc-500">{row.sorted.reason}</span>}
+            {byAi ? (
+              <Badge className="text-[10px]">
+                <span className="sr-only">Sorted by </span>AI
+              </Badge>
+            ) : asSorted && row.sorted?.reason ? (
+              <span className="text-zinc-500">{row.sorted.reason}</span>
+            ) : null}
             {accessText ? (
               <Badge variant="muted" className="text-[10px] text-zinc-500">
                 {accessText}
@@ -154,19 +163,17 @@ export function ImportReviewRow({
           </Button>
         ) : null}
 
-        {!locked && canRemember ? (
-          <label htmlFor={`${id}-remember`} className="flex w-fit items-center gap-2 text-zinc-700">
-            <input
-              id={`${id}-remember`}
-              type="checkbox"
-              className="size-4"
-              checked={state.remember}
-              disabled={disabled}
-              onChange={(e) => onChange({ remember: e.target.checked })}
-            />
-            Remember
-          </label>
-        ) : null}
+        {locked || !decided ? null : modeOptions(decided).length > 1 ? (
+          <ModeChoices
+            name={`${name}, ${formatPaise(row.amount_paise)}`}
+            options={modeOptions(decided)}
+            value={modeOf(decided)}
+            disabled={disabled}
+            onChange={(mode) => onChange({ mode })}
+          />
+        ) : (
+          <p className="text-zinc-600">Only this payment changes.</p>
+        )}
       </div>
     </li>
   );
