@@ -1,23 +1,24 @@
+import { safeNextPath } from "@/lib/auth/safe-next";
+import { signInErrorFrom, type SignInError } from "@/lib/auth/sign-in-error";
 import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 
 export async function GET(request: Request) {
-  const requestUrl = new URL(request.url);
-  const code = requestUrl.searchParams.get("code");
-  const next = requestUrl.searchParams.get("next") ?? "/dashboard";
-  const origin = requestUrl.origin;
+  const { origin, searchParams } = new URL(request.url);
+  const backToLogin = (error: SignInError) => NextResponse.redirect(`${origin}/login?error=${error}`);
 
-  if (!code) {
-    return NextResponse.redirect(`${origin}/login?error=missing_code`);
-  }
+  const refused = signInErrorFrom(searchParams);
+  if (refused) return backToLogin(refused);
+
+  const code = searchParams.get("code");
+  if (!code) return backToLogin("failed");
 
   const supabase = await createClient();
   const { error } = await supabase.auth.exchangeCodeForSession(code);
-
   if (error) {
-    return NextResponse.redirect(`${origin}/login?error=auth_callback`);
+    console.error("[auth] could not swap the sign-in code", error.code ?? error.name);
+    return backToLogin("failed");
   }
 
-  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
-  return NextResponse.redirect(`${origin}${safeNext}`);
+  return NextResponse.redirect(`${origin}${safeNextPath(searchParams.get("next"))}`);
 }

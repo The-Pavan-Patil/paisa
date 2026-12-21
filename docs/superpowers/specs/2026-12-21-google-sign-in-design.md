@@ -1,7 +1,7 @@
 # Google sign-in
 
 Date: 21 December 2026. Size: a small change. Replaces `2026-12-18-sign-in-and-password-reset-design.md`.
-Status: waiting for the owner's approval.
+Status: approved by the owner on 21 December 2026.
 
 ## Why
 

@@ -28,6 +28,24 @@ the screen. The backup holds personal data, so keep it outside this repo.
 )
 ```
 
+## Sign-in settings
+
+Sign-in is Google only, through Supabase Auth. These live settings matter (dashboard > Authentication):
+
+| Setting | Value |
+|---|---|
+| Google provider | on, with the Client ID and Secret of the Google Cloud OAuth client |
+| Site URL | the live address |
+| Redirect URLs | `<live address>/auth/callback**` and `http://localhost:3000/auth/callback**` |
+| Allow new users to sign up | off, once the owner has signed in with Google |
+| Email provider | off, once the owner has signed in with Google |
+
+The Google client's only redirect URI is `https://<ref>.supabase.co/auth/v1/callback`. The Client Secret lives in Supabase
+and nowhere in this repo.
+
+On 21 December 2026 the first three were set with a one-time `supabase config push`, agreed with the owner, from a
+separate file that named only those settings. The rule below still holds for `config.jsonc`.
+
 ## Never
 
 - `supabase config push`: `config.jsonc` holds defaults for a local copy. It would replace the live sign-in settings.

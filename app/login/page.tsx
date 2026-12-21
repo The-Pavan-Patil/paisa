@@ -1,74 +1,45 @@
 "use client";
 
-import { authCallbackUrl } from "@/lib/auth/site-url";
-import { createClient } from "@/lib/supabase/client";
-import { useAsyncAction } from "@/lib/hooks/use-async-action";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useState } from "react";
+import { signOut } from "@/app/actions/auth";
+import { InlineAlert } from "@/components/feedback/inline-alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { InlineAlert } from "@/components/feedback/inline-alert";
+import { SubmitButton } from "@/components/ui/submit-button";
+import { safeNextPath } from "@/lib/auth/safe-next";
+import { signInMessage } from "@/lib/auth/sign-in-error";
+import { authCallbackUrl } from "@/lib/auth/site-url";
+import { useAsyncAction } from "@/lib/hooks/use-async-action";
+import { createClient } from "@/lib/supabase/client";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 
-function LoginForm() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const next = searchParams.get("next") ?? "/dashboard";
-
-  const [userName, setUserName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [error, setError] = useState<string | null>(
-    searchParams.get("error") === "auth_callback"
-      ? "Email confirmation failed. Try signing in or request a new link."
-      : searchParams.get("error") === "missing_code"
-        ? "Invalid confirmation link."
-        : null,
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 48 48" className="size-4" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.2C12.4 13.7 17.7 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M47 24.6c0-1.6-.1-3.1-.4-4.6H24v9.1h12.9c-.6 3-2.2 5.5-4.8 7.2l7.7 6C44.4 38 47 31.8 47 24.6z" />
+      <path fill="#FBBC05" d="M10.5 28.6c-.5-1.5-.8-3-.8-4.6s.3-3.1.8-4.6l-7.9-6.2C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.2z" />
+      <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-4.9 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.9 6.2C6.5 42.6 14.6 48 24 48z" />
+    </svg>
   );
-  const [notice, setNotice] = useState<string | null>(null);
+}
 
-  const submit = useCallback(async () => {
+function SignIn() {
+  const searchParams = useSearchParams();
+  const profileMissing = searchParams.get("reason") === "profile_missing";
+  const [error, setError] = useState(signInMessage(searchParams.get("error")));
+
+  const { run: signIn, pending } = useAsyncAction(async () => {
     setError(null);
-    setNotice(null);
-    const supabase = createClient();
-
-    if (mode === "signup") {
-      const trimmedName = userName.trim();
-      if (!trimmedName) {
-        setError("User name is required.");
-        return;
-      }
-      const { error: err } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: authCallbackUrl(next),
-          data: { user_name: trimmedName, full_name: trimmedName },
-        },
-      });
-      if (err) {
-        setError(err.message);
-        return;
-      }
-      setNotice("Check your email to confirm your account, then sign in.");
-      return;
-    }
-
-    const { error: err } = await supabase.auth.signInWithPassword({ email, password });
-    if (err) {
-      setError(err.message);
-      return;
-    }
-
-    router.replace(next);
-    router.refresh();
-  }, [email, mode, next, password, router, userName]);
-
-  const { run: onSubmit, pending } = useAsyncAction(async (e: React.FormEvent) => {
-    e.preventDefault();
-    await submit();
+    const { error: failed } = await createClient().auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: authCallbackUrl(safeNextPath(searchParams.get("next"))),
+        // Without this, Google silently reuses the last account, also when that one has no access.
+        queryParams: { prompt: "select_account" },
+      },
+    });
+    if (failed) setError(signInMessage("failed"));
   });
 
   return (
@@ -76,62 +47,29 @@ function LoginForm() {
       <Card>
         <CardHeader>
           <CardTitle>Paisa</CardTitle>
-          <p className="text-xs text-zinc-600">Sign in with Supabase email + password.</p>
+          <p className="text-xs text-zinc-600">Sign in with your Google account.</p>
         </CardHeader>
-        <CardContent>
-          <form className="space-y-3" onSubmit={onSubmit}>
-            {mode === "signup" ? (
-              <div className="space-y-1">
-                <Label htmlFor="userName">User name</Label>
-                <Input
-                  id="userName"
-                  autoComplete="name"
-                  value={userName}
-                  onChange={(e) => setUserName(e.target.value)}
-                  required
-                  disabled={pending}
-                />
-              </div>
-            ) : null}
-            <div className="space-y-1">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                disabled={pending}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                disabled={pending}
-              />
-            </div>
-            {notice ? <InlineAlert variant="info">{notice}</InlineAlert> : null}
-            {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit" disabled={pending}>
-                {pending ? "Please wait…" : mode === "signup" ? "Create account" : "Sign in"}
+        <CardContent className="space-y-3">
+          {profileMissing ? (
+            <>
+              <InlineAlert variant="error">
+                You are signed in, but this account has no Paisa profile. Sign out and use another account.
+              </InlineAlert>
+              <form action={signOut}>
+                <SubmitButton variant="outline" pendingLabel="Signing out…">
+                  Sign out
+                </SubmitButton>
+              </form>
+            </>
+          ) : (
+            <>
+              {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
+              <Button type="button" variant="outline" className="w-full gap-2" disabled={pending} onClick={() => void signIn()}>
+                <GoogleMark />
+                {pending ? "Opening Google…" : "Continue with Google"}
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() => setMode(mode === "signup" ? "signin" : "signup")}
-              >
-                {mode === "signup" ? "Have an account?" : "Need an account?"}
-              </Button>
-            </div>
-          </form>
+            </>
+          )}
         </CardContent>
       </Card>
     </div>
@@ -141,7 +79,7 @@ function LoginForm() {
 export default function LoginPage() {
   return (
     <Suspense fallback={<div className="p-6 text-sm text-zinc-600">Loading…</div>}>
-      <LoginForm />
+      <SignIn />
     </Suspense>
   );
 }

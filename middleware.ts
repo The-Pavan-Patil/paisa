@@ -66,25 +66,31 @@ export async function middleware(request: NextRequest) {
 
   // AUDIT M6: a valid JWT isn't enough -- if the user's profile row was deleted
   // (or never seeded), every RLS-bound query downstream will silently return
-  // empty results. Send them back to /login with a reason instead.
-  if (user && isProtectedPage) {
-    const { data: profile } = await supabase
+  // empty results. Send them to /login with a reason instead, and let them stay
+  // there: sending them on to /dashboard would go round for ever.
+  if (user && (isProtectedPage || isAuthRoute)) {
+    const { data: profile, error } = await supabase
       .from("profiles")
       .select("id")
       .eq("id", user.id)
       .maybeSingle();
-    if (!profile) {
-      const redirectUrl = request.nextUrl.clone();
+    const profileMissing = !profile && !error;
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.search = "";
+
+    if (profileMissing) {
+      if (isAuthRoute && request.nextUrl.searchParams.get("reason") === "profile_missing") {
+        return supabaseResponse;
+      }
       redirectUrl.pathname = "/login";
       redirectUrl.searchParams.set("reason", "profile_missing");
       return NextResponse.redirect(redirectUrl);
     }
-  }
 
-  if (user && isAuthRoute) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/dashboard";
-    return NextResponse.redirect(redirectUrl);
+    if (isAuthRoute) {
+      redirectUrl.pathname = "/dashboard";
+      return NextResponse.redirect(redirectUrl);
+    }
   }
 
   return supabaseResponse;
