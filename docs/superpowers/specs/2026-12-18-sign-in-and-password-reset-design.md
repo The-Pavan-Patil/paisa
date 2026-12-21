@@ -1,6 +1,7 @@
 # Sign-in and password reset
 
 Date: 18 December 2026. Size: a small change.
+Status: not built. Replaced by `2026-12-21-google-sign-in-design.md`.
 
 ## Why
 
