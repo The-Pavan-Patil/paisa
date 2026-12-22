@@ -105,6 +105,7 @@ export function StatementUpload({
           <input
             id="stmt-file"
             type="file"
+            aria-label="Bank statement file"
             accept=".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
             className="hidden"
             onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
