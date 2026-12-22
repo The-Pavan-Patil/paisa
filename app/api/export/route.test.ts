@@ -32,6 +32,15 @@ describe("GET /api/export", () => {
     expect((await res.json()).error.code).toBe("invalid_month");
   });
 
+  it("answers the usual JSON error when the month cannot be worked out", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    pg.failing.add("imported_transactions");
+    const res = await get("kind=month&month=2026-12");
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toMatchObject({ message: "Could not build the export. Try again.", code: "export_failed" });
+    log.mockRestore();
+  });
+
   it("year export has one salary row per month", async () => {
     pg.tables.monthly_salary!.push(
       { id: "s1", user_id: "u1", month: "2026-01-01", amount_paise: 5_000_000 },

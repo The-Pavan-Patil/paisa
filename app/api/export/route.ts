@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { buildCsv } from "@/lib/export/csv";
 import { monthKeyFromDate, toPgMonthDate } from "@/lib/month";
-import { badRequest, unauthorized } from "@/lib/http/error";
+import { badRequest, serverError, unauthorized } from "@/lib/http/error";
 
 const querySchema = z.object({
   kind: z.enum(["month", "year", "expenses", "investments", "credits"]),
@@ -41,7 +41,13 @@ export async function GET(req: Request) {
   }
 
   if (kind === "month") {
-    const bundle = await loadMonthSummaryBundle(supabase, { userId: user.id, month: mk.data });
+    let bundle: Awaited<ReturnType<typeof loadMonthSummaryBundle>>;
+    try {
+      bundle = await loadMonthSummaryBundle(supabase, { userId: user.id, month: mk.data });
+    } catch (e) {
+      console.error("building the month export failed:", e);
+      return serverError("Could not build the export. Try again.", { code: "export_failed" });
+    }
     const csv = buildCsv(
       ["section", "key", "amount_paise"],
       [

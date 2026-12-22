@@ -56,8 +56,11 @@ const patchItemSchema = z.object({
 
 const patchBodySchema = z.array(patchItemSchema).min(1);
 
-const lookupFailed = (e: unknown) =>
-  serverError(e instanceof Error ? e.message : "Could not load this upload", { code: "lookup_failed" });
+/** The database's own words go to the log, never to the screen. */
+const lookupFailed = (e: unknown) => {
+  console.error("loading an upload failed:", e);
+  return serverError("Could not load this upload. Try again.", { code: "lookup_failed" });
+};
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 

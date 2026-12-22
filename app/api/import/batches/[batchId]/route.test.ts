@@ -215,6 +215,20 @@ describe("GET /api/import/batches/[batchId]", () => {
       expect(await get()).toMatchObject({ status: 500, json: { error: { code: "lookup_failed" } } });
     },
   );
+
+  it.each(["import_batches", "imported_transactions"])(
+    "never shows the database's own words when %s cannot be read",
+    async (table) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      fake.failing.add(table);
+      const { status, json } = await get();
+      expect(status).toBe(500);
+      expect(json.error).toEqual({ message: "Could not load this upload. Try again.", code: "lookup_failed" });
+      expect(JSON.stringify(json)).not.toContain("is down");
+      expect(log).toHaveBeenCalled();
+      log.mockRestore();
+    },
+  );
 });
 
 describe("PATCH /api/import/batches/[batchId]", () => {
