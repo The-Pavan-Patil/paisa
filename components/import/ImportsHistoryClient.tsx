@@ -11,6 +11,7 @@ import { ImportReviewDrawer } from "@/components/import/ImportReviewDrawer";
 import { batchPeriodText } from "@/lib/domain/importMessages";
 import { canDelete, canUndo } from "@/lib/domain/importReview";
 import type { Database } from "@/types/database";
+import { formatDateTime } from "@/lib/time";
 
 export type ImportBatchRow = Database["public"]["Tables"]["import_batches"]["Row"];
 
@@ -96,7 +97,7 @@ export function ImportsHistoryClient({ initialBatches }: { initialBatches: Impor
                   {b.source_filename ?? b.source_provider}
                 </TableCell>
                 <TableCell className="whitespace-nowrap">{batchPeriodText(b)}</TableCell>
-                <TableCell className="whitespace-nowrap text-zinc-600">{new Date(b.created_at).toLocaleString()}</TableCell>
+                <TableCell className="whitespace-nowrap text-zinc-600">{formatDateTime(b.created_at)}</TableCell>
                 <TableCell>{statusBadge(b)}</TableCell>
                 <TableCell className="tabular-nums">
                   {b.imported_count} / {b.raw_count}

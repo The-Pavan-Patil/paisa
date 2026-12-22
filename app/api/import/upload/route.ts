@@ -5,7 +5,8 @@ import { buildStagingRows } from "@/lib/domain/statementStaging";
 import type { UploadResult } from "@/lib/domain/importMessages";
 import { rupeesToPaise } from "@/lib/money";
 import { NextResponse } from "next/server";
-import { badRequest, serverError, unauthorized } from "@/lib/http/error";
+import { apiError, badRequest, serverError, unauthorized } from "@/lib/http/error";
+import { MAX_UPLOAD_BYTES, TOO_BIG_MESSAGE } from "@/lib/domain/uploadLimit";
 
 function extFromFilename(name: string): string {
   const i = name.lastIndexOf(".");
@@ -38,6 +39,10 @@ export async function POST(req: Request) {
     return badRequest("Missing file", { code: "missing_file" });
   }
 
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return apiError(TOO_BIG_MESSAGE, 413, { code: "file_too_large" });
+  }
+
   const filename = file.name || "statement";
   const ext = extFromFilename(filename);
   if (ext === ".pdf") {
@@ -59,7 +64,8 @@ export async function POST(req: Request) {
     .eq("id", user.id)
     .maybeSingle();
   if (profileError) {
-    return serverError(profileError.message, { code: "lookup_failed" });
+    console.error("reading the profile for an upload failed:", profileError.message);
+    return serverError("Could not read your account. Try again.", { code: "lookup_failed" });
   }
 
   let parsed: ParsedStatement;
@@ -102,7 +108,8 @@ export async function POST(req: Request) {
     p_rows: rows,
   });
   if (error || !staged) {
-    return serverError(error?.message ?? "Upload failed", { code: "stage_failed" });
+    console.error("staging a statement failed:", error?.message);
+    return serverError("Could not store the statement. Try again.", { code: "stage_failed" });
   }
 
   const result: UploadResult = {

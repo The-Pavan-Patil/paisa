@@ -22,6 +22,8 @@ const SAVED = {
   sip_day: 5, sip_payee_key: "ACH T0001", opening_invested_paise: null, opening_as_of: null,
 };
 
+const DUPLICATE = { message: 'duplicate key value violates unique constraint "holdings_user_fund_unique"', code: "23505" };
+
 const request = (method: string, body?: unknown) =>
   new Request("http://localhost/", { method, body: body === undefined ? undefined : JSON.stringify(body) });
 const ctx = (id = ID) => ({ params: Promise.resolve({ id }) });
@@ -93,6 +95,24 @@ describe("POST /api/holdings", () => {
     expect(holdings()).toEqual([]);
   });
 
+  it("refuses a fund the owner already holds, in plain words", async () => {
+    lastPriced("16-11-2026");
+    fake.writeFailures.holdings = DUPLICATE;
+    expect(await post(FUND)).toEqual({
+      status: 409,
+      json: { error: { code: "fund_exists", message: "You already have this fund." } },
+    });
+  });
+
+  it("does not show the database's message when a holding cannot be saved", async () => {
+    lastPriced("16-11-2026");
+    fake.writeFailures.holdings = { message: "connection lost" };
+    expect(await post(FUND)).toEqual({
+      status: 500,
+      json: { error: { code: "save_failed", message: "Could not save the holding. Try again." } },
+    });
+  });
+
   it("never asks for a price for anything but a fund", async () => {
     expect((await post(OTHER)).status).toBe(200);
     expect(fetchStub).not.toHaveBeenCalled();
@@ -128,6 +148,24 @@ describe("PATCH /api/holdings/[id]", () => {
     lastPriced("15-12-2026");
     expect((await patch({ ...FUND, schemeCode: "100002" })).status).toBe(200);
     expect(holdings()[0]).toMatchObject({ scheme_code: "100002", sip_payee_key: null });
+  });
+
+  it("refuses a change to a fund the owner already holds, and leaves the holding as it was", async () => {
+    lastPriced("15-12-2026");
+    fake.writeFailures.holdings = DUPLICATE;
+    expect(await patch({ ...FUND, schemeCode: "100002" })).toEqual({
+      status: 409,
+      json: { error: { code: "fund_exists", message: "You already have this fund." } },
+    });
+    expect(holdings()).toEqual([SAVED]);
+  });
+
+  it("does not show the database's message when a change cannot be saved", async () => {
+    fake.writeFailures.holdings = { message: "connection lost" };
+    expect(await patch({ ...FUND, sipAmount: 6000 })).toEqual({
+      status: 500,
+      json: { error: { code: "save_failed", message: "Could not save the holding. Try again." } },
+    });
   });
 
   it("forgets the payee when the SIP stops", async () => {
@@ -169,11 +207,22 @@ describe("DELETE /api/holdings/[id]", () => {
     returns({ status: "not_found" });
     expect((await remove()).status).toBe(404);
     rpc.mockResolvedValue({ data: null, error: { message: "connection lost" } });
-    expect(await remove()).toMatchObject({ status: 500, json: { error: { message: "connection lost" } } });
+    expect(await remove()).toMatchObject({
+      status: 500,
+      json: { error: { code: "delete_failed", message: "Could not delete the holding. Try again." } },
+    });
   });
 });
 
 describe("GET /api/holdings", () => {
+  it("does not show the database's message when holdings cannot be read", async () => {
+    fake.failing.add("holdings");
+    expect(await read(await GET())).toEqual({
+      status: 500,
+      json: { error: { code: "lookup_failed", message: "Could not load your holdings. Try again." } },
+    });
+  });
+
   it("lists holdings with the amount invested, from saved statement rows only", async () => {
     fake.tables.holdings = [{ ...SAVED }, { ...SAVED, id: "other", user_id: "u2" }];
     const tx = { user_id: "u1", holding_id: ID, amount_paise: 500_000, txn_date: "2026-12-05" };

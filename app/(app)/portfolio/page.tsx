@@ -8,16 +8,14 @@ import { refreshPortfolioPrices } from "@/app/actions/portfolio";
 import { portfolioTotals } from "@/lib/domain/holdings";
 import { loadHoldings } from "@/lib/queries/holdings";
 import type { Database } from "@/types/database";
+import { formatPaise } from "@/lib/money";
+import { formatDateTime } from "@/lib/time";
 
 type InvRow = Pick<
   Database["public"]["Tables"]["investment_entries"]["Row"],
   "id" | "kind" | "amount_paise" | "current_value_paise" | "account_source" | "source" | "created_at"
 >;
 type PriceSnap = Pick<Database["public"]["Tables"]["price_snapshots"]["Row"], "as_of" | "provider">;
-
-function formatInrFromPaise(paise: number) {
-  return (paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
-}
 
 export default async function PortfolioPage() {
   const user = await getSessionUser();
@@ -62,20 +60,20 @@ export default async function PortfolioPage() {
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-medium text-zinc-600">Principal</CardTitle>
           </CardHeader>
-          <CardContent className="text-sm font-semibold">{formatInrFromPaise(principalPaise)}</CardContent>
+          <CardContent className="text-sm font-semibold">{formatPaise(principalPaise)}</CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-medium text-zinc-600">Current value</CardTitle>
           </CardHeader>
-          <CardContent className="text-sm font-semibold">{formatInrFromPaise(currentPaise)}</CardContent>
+          <CardContent className="text-sm font-semibold">{formatPaise(currentPaise)}</CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-medium text-zinc-600">Last price refresh</CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-zinc-700">
-            {latestPrice?.as_of ? new Date(latestPrice.as_of).toLocaleString() : "—"}
+            {formatDateTime(latestPrice?.as_of)}
             {latestPrice?.provider ? <div className="text-xs text-zinc-500">{latestPrice.provider}</div> : null}
           </CardContent>
         </Card>
@@ -108,8 +106,8 @@ export default async function PortfolioPage() {
                   <TableCell>
                     <Badge variant="muted">{r.kind}</Badge>
                   </TableCell>
-                  <TableCell className="tabular-nums">{formatInrFromPaise(r.amount_paise)}</TableCell>
-                  <TableCell className="tabular-nums">{formatInrFromPaise(r.current_value_paise ?? r.amount_paise)}</TableCell>
+                  <TableCell className="tabular-nums">{formatPaise(r.amount_paise)}</TableCell>
+                  <TableCell className="tabular-nums">{formatPaise(r.current_value_paise ?? r.amount_paise)}</TableCell>
                   <TableCell className="max-w-[12rem] truncate">{r.account_source ?? "—"}</TableCell>
                   <TableCell>{r.source}</TableCell>
                 </TableRow>

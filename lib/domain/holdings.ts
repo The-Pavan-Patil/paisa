@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AMOUNT_TOO_LARGE, MAX_RUPEES } from "@/lib/validation/schemas";
 import { formatPaise, paiseToRupees, rupeesToPaise } from "@/lib/money";
 import type { Database, GoldPurity, HoldingType } from "@/types/database";
 
@@ -50,10 +51,10 @@ const NO_SIP_DAY = "The SIP day is between 1 and 31.";
 
 const number = (message: string) => z.number({ invalid_type_error: message, required_error: message }).finite(message);
 const name = z.string().trim().min(1, "Enter a name.").max(200, "This name is too long.");
-const amount = number(NO_AMOUNT).min(0.01, NO_AMOUNT);
+const amount = number(NO_AMOUNT).min(0.01, NO_AMOUNT).max(MAX_RUPEES, AMOUNT_TOO_LARGE);
 const date = z.string({ invalid_type_error: NO_DATE, required_error: NO_DATE }).date(NO_DATE);
 const openingQuantity = number("Enter a number.").min(0, "Enter a number above zero.").nullable();
-const opening = { openingInvested: number(NO_AMOUNT).min(0, NO_AMOUNT).nullable(), openingAsOf: date.nullable() };
+const opening = { openingInvested: number(NO_AMOUNT).min(0, NO_AMOUNT).max(MAX_RUPEES, AMOUNT_TOO_LARGE).nullable(), openingAsOf: date.nullable() };
 
 /** India is ahead of UTC, so its new day starts before this clock's. */
 const isFuture = (day: string) => Date.parse(`${day}T00:00:00Z`) > Date.now() + 86_400_000;

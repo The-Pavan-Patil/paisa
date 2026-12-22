@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/feedback/inline-alert";
 import { rowsText, statementCheckText, uploadSummaryText, type UploadResult } from "@/lib/domain/importMessages";
+import { MAX_UPLOAD_BYTES, TOO_BIG_MESSAGE, uploadFailureMessage } from "@/lib/domain/uploadLimit";
 import { cn } from "@/lib/utils";
 
 export function StatementUpload({
@@ -44,23 +45,34 @@ export function StatementUpload({
       setError("Choose a file");
       return;
     }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError(TOO_BIG_MESSAGE);
+      return;
+    }
     setError(null);
     setResult(null);
     const fd = new FormData();
     fd.set("file", file);
+    let res: Response;
     try {
-      const res = await fetch("/api/import/upload", { method: "POST", body: fd });
-      const json = (await res.json()) as UploadResult & { error?: { message?: string } };
-      if (!res.ok) {
-        setError(json.error?.message ?? "Upload failed");
-        return;
-      }
-      setResult(json);
-      router.refresh();
-      if (json.new > 0) onReview(json.batchId);
+      res = await fetch("/api/import/upload", { method: "POST", body: fd });
     } catch {
       setError("Upload failed. Check your connection and try again.");
+      return;
     }
+    // A proxy in front of the app (a 413 above all) answers with a page, not JSON.
+    const json = (await res.json().catch(() => null)) as (UploadResult & { error?: { message?: string } }) | null;
+    if (!json) {
+      setError(uploadFailureMessage(res.status));
+      return;
+    }
+    if (!res.ok) {
+      setError(json.error?.message ?? uploadFailureMessage(res.status));
+      return;
+    }
+    setResult(json);
+    router.refresh();
+    if (json.new > 0) onReview(json.batchId);
   });
 
   const checkText = result ? statementCheckText(result.check) : null;
@@ -93,6 +105,7 @@ export function StatementUpload({
           <input
             id="stmt-file"
             type="file"
+            aria-label="Bank statement file"
             accept=".xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
             className="hidden"
             onChange={(e) => pickFile(e.target.files?.[0] ?? null)}

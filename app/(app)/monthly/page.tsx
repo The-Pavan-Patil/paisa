@@ -3,6 +3,7 @@ import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
 import { loadHoldingRows } from "@/lib/queries/holdings";
 import { loadMonthPayments } from "@/lib/queries/savedPayments";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
+import { monthKeySchema } from "@/lib/validation/schemas";
 import { formatMonthLabel, monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -22,17 +23,16 @@ import {
   submitExpenseForm,
   submitSalaryForm,
 } from "@/app/actions/ledger";
+import { formatPaise } from "@/lib/money";
+import { formatDateTime } from "@/lib/time";
 
 /** Three tabs only fit on a phone with less space around their names. */
 const TAB = "flex-1 px-1 sm:flex-none sm:px-3";
 
-function formatInrFromPaise(paise: number) {
-  return (paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
-}
-
 export default async function MonthlyPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const sp = await searchParams;
-  const month = sp.month && /^\d{4}-\d{2}$/.test(sp.month) ? sp.month : monthKeyFromDate(new Date());
+  const parsedMonth = monthKeySchema.safeParse(sp.month);
+  const month = parsedMonth.success ? parsedMonth.data : monthKeyFromDate(new Date());
 
   const user = await getSessionUser();
   if (!user) {
@@ -74,21 +74,21 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         <div className="grid gap-2 md:grid-cols-4">
           <div>
             <div className="text-xs font-medium text-zinc-600">Salary</div>
-            <div className="text-sm font-semibold">{formatInrFromPaise(s.salaryPaise)}</div>
+            <div className="text-sm font-semibold">{formatPaise(s.salaryPaise)}</div>
           </div>
           <div>
             <div className="text-xs font-medium text-zinc-600">Credits</div>
-            <div className="text-sm font-semibold">{formatInrFromPaise(s.additionalCreditsPaise)}</div>
+            <div className="text-sm font-semibold">{formatPaise(s.additionalCreditsPaise)}</div>
           </div>
           <div>
             <div className="text-xs font-medium text-zinc-600">Outflows</div>
             <div className="text-sm font-semibold">
-              {formatInrFromPaise(s.investmentsPaise + s.expensesPaise)}
+              {formatPaise(s.investmentsPaise + s.expensesPaise)}
             </div>
           </div>
           <div>
             <div className="text-xs font-medium text-zinc-600">Remaining (computed)</div>
-            <div className="text-sm font-semibold">{formatInrFromPaise(s.remainingBalancePaise)}</div>
+            <div className="text-sm font-semibold">{formatPaise(s.remainingBalancePaise)}</div>
           </div>
         </div>
       </div>
@@ -120,7 +120,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
             <LedgerForm action={submitSalaryForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
               <input type="hidden" name="month" value={month} />
               <div className="text-xs font-medium">Set salary (INR)</div>
-              <Input name="rupees" type="number" step="0.01" placeholder="e.g. 85000" required />
+              <Input name="rupees" type="number" step="0.01" placeholder="e.g. 85000" aria-label="Salary (INR)" required />
               <SubmitButton size="sm" pendingLabel="Saving…">
                 Save salary
               </SubmitButton>
@@ -129,8 +129,8 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
             <LedgerForm action={submitCreditForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
               <input type="hidden" name="month" value={month} />
               <div className="text-xs font-medium">Add credit (INR)</div>
-              <Input name="rupees" type="number" step="0.01" required />
-              <Input name="description" placeholder="Bonus, reimbursement…" />
+              <Input name="rupees" type="number" step="0.01" aria-label="Credit amount (INR)" required />
+              <Input name="description" placeholder="Bonus, reimbursement…" aria-label="Credit description" />
               <SubmitButton size="sm" variant="outline" pendingLabel="Adding…">
                 Add credit
               </SubmitButton>
@@ -173,9 +173,9 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
               {bundle.investments.map((row) => (
                 <TableRow key={row.id}>
                   <TableCell>{row.kind}</TableCell>
-                  <TableCell className="tabular-nums">{formatInrFromPaise(row.amount_paise)}</TableCell>
+                  <TableCell className="tabular-nums">{formatPaise(row.amount_paise)}</TableCell>
                   <TableCell>{row.source}</TableCell>
-                  <TableCell className="whitespace-nowrap text-zinc-600">{new Date(row.updated_at).toLocaleString()}</TableCell>
+                  <TableCell className="whitespace-nowrap text-zinc-600">{formatDateTime(row.updated_at)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -188,12 +188,12 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
               <input type="hidden" name="month" value={month} />
               <div className="grid gap-2 md:grid-cols-2">
                 <div className="space-y-1">
-                  <Label>Amount (INR)</Label>
-                  <Input name="rupees" type="number" step="0.01" required />
+                  <Label htmlFor="expense-amount">Amount (INR)</Label>
+                  <Input id="expense-amount" name="rupees" type="number" step="0.01" required />
                 </div>
                 <div className="space-y-1">
-                  <Label>Category</Label>
-                  <select name="categoryId" className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm" required>
+                  <Label htmlFor="expense-category">Category</Label>
+                  <select id="expense-category" name="categoryId" className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm" required>
                     {bundle.categories.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -202,8 +202,8 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
                   </select>
                 </div>
                 <div className="space-y-1 md:col-span-2">
-                  <Label>Merchant</Label>
-                  <Input name="merchant" placeholder="Optional" />
+                  <Label htmlFor="expense-merchant">Merchant</Label>
+                  <Input id="expense-merchant" name="merchant" placeholder="Optional" />
                 </div>
               </div>
               <SubmitButton size="sm" pendingLabel="Adding…">
@@ -224,12 +224,12 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
             <TableBody>
               {bundle.expenses.map((row) => (
                 <TableRow key={row.id}>
-                  <TableCell className="tabular-nums">{formatInrFromPaise(row.amount_paise)}</TableCell>
+                  <TableCell className="tabular-nums">{formatPaise(row.amount_paise)}</TableCell>
                   <TableCell className="max-w-[14rem] truncate" title={row.merchant_name ?? undefined}>
                     {row.merchant_name ?? "—"}
                   </TableCell>
                   <TableCell>{row.source}</TableCell>
-                  <TableCell className="whitespace-nowrap text-zinc-600">{new Date(row.updated_at).toLocaleString()}</TableCell>
+                  <TableCell className="whitespace-nowrap text-zinc-600">{formatDateTime(row.updated_at)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

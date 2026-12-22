@@ -72,6 +72,9 @@ remaining_balance = salary + additional_credits + carry_forward_in
 - Closing the same month twice must not duplicate carry-forward.
 - A closed month cannot be changed. A trigger on the ledger tables refuses it with
   `month_closed:YYYY-MM`; read it with `lib/domain/monthLock.ts`.
+- Change ledger rows (salary, credits, investments, expenses, carry-forward) only through RPCs that take the per-user
+  lock (`statement_import:<uid>`) first. The month-lock trigger takes that lock after Postgres has locked the row, so
+  a plain PostgREST update or delete can deadlock (40P01) with an RPC that already holds the lock.
 - Reopening a month must show the impact preview first, and also reopens every
   later closed month.
 - Imported rows never become ledger rows except through the commit RPC or `correct_saved_payments`. Each goes

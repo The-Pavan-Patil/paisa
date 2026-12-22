@@ -3,6 +3,7 @@
 import {
   CartesianGrid,
   Cell,
+  Legend,
   Line,
   LineChart,
   Pie,
@@ -14,6 +15,15 @@ import {
 } from "recharts";
 
 const COLORS = ["#18181b", "#3f3f46", "#71717a", "#a1a1aa", "#d4d4d8"];
+
+/** Five lines on one chart need five hues that are easy to tell apart, also in print. */
+const LINE_COLORS = {
+  salary: "#2563eb",
+  credits: "#16a34a",
+  expenses: "#dc2626",
+  investments: "#9333ea",
+  remaining: "#18181b",
+};
 
 export function DashboardCharts(props: {
   trend: Array<{
@@ -54,11 +64,12 @@ export function DashboardCharts(props: {
               <XAxis dataKey="month" tick={{ fontSize: 10 }} stroke="#71717a" />
               <YAxis tick={{ fontSize: 10 }} stroke="#71717a" width={44} />
               <Tooltip formatter={(v: number) => v.toFixed(2)} />
-              <Line type="monotone" dataKey="salaryInr" stroke="#18181b" dot={false} name="Salary" />
-              <Line type="monotone" dataKey="creditsInr" stroke="#52525b" dot={false} name="Credits" />
-              <Line type="monotone" dataKey="expensesInr" stroke="#a1a1aa" dot={false} name="Expenses" />
-              <Line type="monotone" dataKey="investmentsInr" stroke="#3f3f46" dot={false} name="Investments" />
-              <Line type="monotone" dataKey="remainingInr" stroke="#000" dot={false} name="Remaining" />
+              <Legend wrapperStyle={{ fontSize: 11 }} />
+              <Line type="monotone" dataKey="salaryInr" stroke={LINE_COLORS.salary} strokeWidth={2} dot={false} name="Salary" />
+              <Line type="monotone" dataKey="creditsInr" stroke={LINE_COLORS.credits} strokeWidth={2} dot={false} name="Credits" />
+              <Line type="monotone" dataKey="expensesInr" stroke={LINE_COLORS.expenses} strokeWidth={2} dot={false} name="Expenses" />
+              <Line type="monotone" dataKey="investmentsInr" stroke={LINE_COLORS.investments} strokeWidth={2} dot={false} name="Investments" />
+              <Line type="monotone" dataKey="remainingInr" stroke={LINE_COLORS.remaining} strokeWidth={2} strokeDasharray="5 3" dot={false} name="Remaining" />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -83,6 +94,9 @@ export function DashboardCharts(props: {
       <div className="rounded-lg border border-zinc-200 bg-white p-3 lg:col-span-2">
         <div className="mb-2 text-xs font-medium text-zinc-700">Portfolio allocation (principal, INR)</div>
         <div className="h-64 w-full">
+          {portData.length === 0 ? (
+            <div className="flex h-full items-center justify-center text-xs text-zinc-500">No holdings yet</div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie data={portData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
@@ -93,6 +107,7 @@ export function DashboardCharts(props: {
               <Tooltip formatter={(v: number) => v.toFixed(2)} />
             </PieChart>
           </ResponsiveContainer>
+          )}
         </div>
       </div>
     </div>

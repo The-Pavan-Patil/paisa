@@ -19,7 +19,8 @@ export interface MonthSummary extends MonthLedgerInputs {
 export function computeMonthSummary(input: MonthLedgerInputs): MonthSummary {
   const salaryPaise = Math.max(0, Math.trunc(input.salaryPaise));
   const additionalCreditsPaise = Math.max(0, Math.trunc(input.additionalCreditsPaise));
-  const carryForwardInPaise = Math.max(0, Math.trunc(input.carryForwardInPaise));
+  // An overspent month carries a negative amount into the next one (PRD: negative month balance).
+  const carryForwardInPaise = Math.trunc(input.carryForwardInPaise);
   const investmentsPaise = Math.max(0, Math.trunc(input.investmentsPaise));
   const expensesPaise = Math.max(0, Math.trunc(input.expensesPaise));
 

@@ -3,6 +3,7 @@
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+
 import { setAiSorting } from "@/app/actions/profile";
 import { InlineAlert } from "@/components/feedback/inline-alert";
 import { ImportReviewRow, type SalaryQuestion, type TxRow } from "@/components/import/ImportReviewRow";
@@ -39,6 +40,8 @@ import type { CommitOutcome, SalaryChoice } from "@/lib/domain/statementImportCo
 import { useAsyncAction } from "@/lib/hooks/use-async-action";
 import { paiseToRupees } from "@/lib/money";
 import { cn } from "@/lib/utils";
+
+const SALARY_QUESTION_TOAST = "salary-question";
 
 type Batch = {
   month: string | null;
@@ -325,6 +328,8 @@ function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
       return;
     }
 
+    // The "nothing is saved yet" note is about the last try. It must not stay beside this one's result.
+    toast.dismiss(SALARY_QUESTION_TOAST);
     const { signal } = untilClosed.current;
     try {
       const patchRes = await fetch(`/api/import/batches/${batchId}`, {
@@ -358,7 +363,7 @@ function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
         const json = (await res.json()) as ErrorBody;
         if (json.error?.code === "salary_choice_needed") {
           setQuestions(json.error.details?.rows ?? []);
-          toast("Nothing is saved yet. Choose which salary to keep.");
+          toast("Nothing is saved yet. Choose which salary to keep.", { id: SALARY_QUESTION_TOAST });
           return;
         }
         toast.error(json.error?.message ?? "Save failed");

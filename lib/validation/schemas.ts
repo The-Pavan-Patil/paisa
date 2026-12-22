@@ -6,7 +6,11 @@ export const monthKeySchema = z
   .refine((value) => {
     const month = Number(value.slice(5, 7));
     return month >= 1 && month <= 12;
-  }, "Invalid calendar month");
+  }, "Invalid calendar month")
+  .refine((value) => {
+    const year = Number(value.slice(0, 4));
+    return year >= 2000 && year <= 2100;
+  }, "Year must be between 2000 and 2100");
 
 export const closeMonthBodySchema = z.object({
   confirm: z.boolean().optional(),
@@ -18,12 +22,23 @@ export const reopenMonthBodySchema = z.object({
 
 // AUDIT H4: every server-action input goes through one of these schemas.
 // `rupees` is finite + positive; `description`/`merchant` are trimmed + length-capped.
-const rupeesSchema = z
+/** ₹100 crore. Above it a bigint column or a float starts to lose paise, so no form takes more. */
+export const MAX_RUPEES = 1_000_000_000;
+export const AMOUNT_TOO_LARGE = "Amount is too large";
+
+export const rupeesSchema = z
   .number({ invalid_type_error: "Amount must be a number" })
   .finite("Amount must be finite")
-  .positive("Amount must be greater than zero");
+  .positive("Amount must be greater than zero")
+  .max(MAX_RUPEES, AMOUNT_TOO_LARGE);
 
-const shortTextSchema = z.string().trim().min(1).max(500);
+/** Optional text: trimmed, and a blank (or missing) value is stored as null. */
+const optionalTextSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .nullish()
+  .transform((value) => (value ? value : null));
 
 export const upsertSalaryInputSchema = z.object({
   month: monthKeySchema,
@@ -33,12 +48,25 @@ export const upsertSalaryInputSchema = z.object({
 export const addCreditInputSchema = z.object({
   month: monthKeySchema,
   rupees: rupeesSchema,
-  description: shortTextSchema,
+  description: optionalTextSchema,
 });
 
 export const addExpenseInputSchema = z.object({
   month: monthKeySchema,
   rupees: rupeesSchema,
-  merchant: shortTextSchema,
+  merchant: optionalTextSchema,
   categoryId: z.string().uuid("Invalid category"),
 });
+
+/** The default salary on Settings. Blank clears it. */
+export const defaultSalaryInputSchema = z
+  .string()
+  .trim()
+  .transform((text) => (text === "" ? null : Number(text)))
+  .pipe(rupeesSchema.nullable());
+
+export const employerNameInputSchema = z
+  .string()
+  .trim()
+  .max(200, "The name is too long")
+  .transform((name) => (name ? name : null));

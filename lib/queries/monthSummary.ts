@@ -32,21 +32,40 @@ export type MonthSummaryBundle = {
   summary: ReturnType<typeof computeMonthSummaryFromRows> & { reconciliationScore: number };
 };
 
-function pendingDebitSumPaise(
-  row: { sum: number | null } | { amount_paise: { sum: number | null } } | null | undefined,
-): number {
-  if (!row) return 0;
-  if ("sum" in row && row.sum != null) return Math.trunc(row.sum);
-  const nested = row as { amount_paise?: { sum?: number | null } };
-  if (nested.amount_paise?.sum != null) return Math.trunc(nested.amount_paise.sum);
-  return 0;
+const PAGE = 1_000;
+
+/**
+ * Waiting bank debits for the month, added up here. PostgREST aggregates are off on the live project, so the
+ * rows come back one page at a time. A failed query throws: a missing sum must never score as 100%.
+ */
+async function pendingDebitSumPaise(
+  supabase: DbClient,
+  params: { userId: string; from: string; toExclusive: string },
+): Promise<number> {
+  let total = 0;
+  for (let start = 0; ; start += PAGE) {
+    const { data, error } = await supabase
+      .from("imported_transactions")
+      .select("amount_paise")
+      .eq("user_id", params.userId)
+      .eq("review_status", "pending")
+      .eq("direction", "debit")
+      .gte("txn_date", params.from)
+      .lt("txn_date", params.toExclusive)
+      .order("id")
+      .range(start, start + PAGE - 1);
+    if (error) throw new Error("Could not check pending bank payments for this month.");
+    const rows = data ?? [];
+    for (const r of rows) total += Math.trunc(r.amount_paise);
+    if (rows.length < PAGE) return total;
+  }
 }
 
 export async function loadMonthSummaryBundle(supabase: DbClient, params: { userId: string; month: string }): Promise<MonthSummaryBundle> {
   const monthDate = toPgMonthDate(params.month);
   const { from: txnFrom, toExclusive: txnToExclusive } = monthTxnDateRange(params.month);
 
-  const [salaryRes, creditsRes, expensesRes, investmentsRes, carryInRes, categoriesRes, pendingSumRes] =
+  const [salaryRes, creditsRes, expensesRes, investmentsRes, carryInRes, categoriesRes, pendingSum] =
     await Promise.all([
       supabase.from("monthly_salary").select("amount_paise").eq("user_id", params.userId).eq("month", monthDate).maybeSingle(),
       supabase.from("additional_credit_entries").select("amount_paise").eq("user_id", params.userId).eq("month", monthDate),
@@ -67,15 +86,7 @@ export async function loadMonthSummaryBundle(supabase: DbClient, params: { userI
         .eq("destination_month", monthDate)
         .maybeSingle(),
       supabase.from("categories").select("id, name, is_expense").eq("user_id", params.userId).order("name"),
-      supabase
-        .from("imported_transactions")
-        .select("amount_paise.sum()")
-        .eq("user_id", params.userId)
-        .eq("review_status", "pending")
-        .eq("direction", "debit")
-        .gte("txn_date", txnFrom)
-        .lt("txn_date", txnToExclusive)
-        .maybeSingle(),
+      pendingDebitSumPaise(supabase, { userId: params.userId, from: txnFrom, toExclusive: txnToExclusive }),
     ]);
 
   const summary = computeMonthSummaryFromRows({
@@ -87,7 +98,6 @@ export async function loadMonthSummaryBundle(supabase: DbClient, params: { userI
   });
 
   const ledgerOutflowsPaise = summary.investmentsPaise + summary.expensesPaise;
-  const pendingSum = pendingDebitSumPaise(pendingSumRes.data);
 
   const reconciliation = reconciliationScoreFromBuckets({
     ledgerOutflowsPaise,

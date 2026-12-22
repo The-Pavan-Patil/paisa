@@ -2,7 +2,7 @@ import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { holdingColumns, holdingInputSchema } from "@/lib/domain/holdings";
 import { badRequest, serverError, unauthorized } from "@/lib/http/error";
-import { fundProblem } from "@/lib/http/fund-check";
+import { fundProblem, fundTaken, isFundTaken } from "@/lib/http/fund-check";
 import { loadHoldings } from "@/lib/queries/holdings";
 import { createClient } from "@/lib/supabase/server";
 
@@ -18,7 +18,8 @@ export async function GET() {
   try {
     return NextResponse.json({ holdings: await loadHoldings(supabase, user.id) });
   } catch (e) {
-    return serverError(e instanceof Error ? e.message : "Could not load holdings", { code: "lookup_failed" });
+    console.error("loading holdings failed:", e);
+    return serverError("Could not load your holdings. Try again.", { code: "lookup_failed" });
   }
 }
 
@@ -47,7 +48,9 @@ export async function POST(req: Request) {
     .select("*")
     .single();
   if (error) {
-    return serverError(error.message, { code: "save_failed" });
+    if (isFundTaken(error)) return fundTaken();
+    console.error("saving a holding failed:", error.message);
+    return serverError("Could not save the holding. Try again.", { code: "save_failed" });
   }
 
   revalidatePath("/portfolio");

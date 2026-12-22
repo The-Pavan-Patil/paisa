@@ -25,4 +25,29 @@ describe("computeMonthSummary", () => {
     });
     expect(s.savingsRate).toBe(0);
   });
+
+  it("carries a negative carry-forward in, and does not clamp it", () => {
+    const s = computeMonthSummary({
+      salaryPaise: 100_000,
+      additionalCreditsPaise: 0,
+      carryForwardInPaise: -30_000,
+      investmentsPaise: 0,
+      expensesPaise: 20_000,
+    });
+    expect(s.carryForwardInPaise).toBe(-30_000);
+    expect(s.totalAvailablePaise).toBe(70_000);
+    expect(s.remainingBalancePaise).toBe(50_000);
+  });
+
+  it("keeps savings rate at 0 when a negative carry-in leaves nothing available", () => {
+    const s = computeMonthSummary({
+      salaryPaise: 10_000,
+      additionalCreditsPaise: 0,
+      carryForwardInPaise: -25_000,
+      investmentsPaise: 0,
+      expensesPaise: 1_000,
+    });
+    expect(s.totalAvailablePaise).toBe(-15_000);
+    expect(s.savingsRate).toBe(0);
+  });
 });

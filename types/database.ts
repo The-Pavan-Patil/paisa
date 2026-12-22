@@ -700,6 +700,10 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      close_month: {
+        Args: { p_month: string };
+        Returns: { carry_forward_id: string; destination_month: string; amount_paise: number }[];
+      };
       investment_totals_by_kind: {
         Args: { p_user_id: string };
         Returns: { kind: InvestmentKind; total_paise: number }[];
@@ -744,6 +748,10 @@ export interface Database {
           | { status: "holding_needed"; ids: string[] }
           | { status: "month_closed"; months: string[] }
           | { status: "rows_not_found"; ids: string[] };
+      };
+      save_import_review: {
+        Args: { p_batch_id: string; p_patches: Json };
+        Returns: Database["public"]["Tables"]["imported_transactions"]["Row"][];
       };
       delete_holding: {
         Args: { p_id: string };

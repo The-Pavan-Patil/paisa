@@ -1,7 +1,9 @@
 export function buildCsv(headers: string[], rows: Array<Array<string | number>>): string {
   const esc = (value: string | number) => {
-    const s = String(value ?? "");
-    if (s.includes(",") || s.includes("\"") || s.includes("\n")) {
+    let s = String(value ?? "");
+    // A spreadsheet runs text that starts with these as a formula. Numbers are not text, so they stay as they are.
+    if (typeof value === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    if (s.includes(",") || s.includes("\"") || s.includes("\n") || s.includes("\r")) {
       return `"${s.replace(/"/g, "\"\"")}"`;
     }
     return s;

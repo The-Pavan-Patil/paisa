@@ -23,3 +23,8 @@ export async function fundProblem(fund: { name: string; schemeCode: string }): P
     return priceServiceDown();
   }
 }
+
+/** Postgres' code for a unique violation. The only one `holdings` can raise is a fund the owner already holds. */
+export const isFundTaken = (error: { code?: string }) => error.code === "23505";
+
+export const fundTaken = () => apiError("You already have this fund.", 409, { code: "fund_exists" });

@@ -56,8 +56,11 @@ const patchItemSchema = z.object({
 
 const patchBodySchema = z.array(patchItemSchema).min(1);
 
-const lookupFailed = (e: unknown) =>
-  serverError(e instanceof Error ? e.message : "Could not load this upload", { code: "lookup_failed" });
+/** The database's own words go to the log, never to the screen. */
+const lookupFailed = (e: unknown) => {
+  console.error("loading an upload failed:", e);
+  return serverError("Could not load this upload. Try again.", { code: "lookup_failed" });
+};
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -254,25 +257,19 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ batchId: stri
     });
   }
 
-  const updated: unknown[] = [];
-  for (const { id, patch } of patches) {
-    const { data: up, error } = await supabase
-      .from("imported_transactions")
-      .update(patch)
-      .eq("id", id)
-      .eq("batch_id", parsedId.data)
-      .eq("user_id", user.id)
-      .eq("review_status", "pending")
-      .select("*")
-      .maybeSingle();
-
-    if (error) {
-      return serverError(error.message, { code: "tx_update_failed" });
+  // One call, under the owner's lock: every row is stored, or none.
+  const { data: updated, error } = await supabase.rpc("save_import_review", {
+    p_batch_id: parsedId.data,
+    p_patches: patches.map(({ id, patch }) => ({ id, ...patch })),
+  });
+  if (error || !updated) {
+    // Saved by another tab a moment ago.
+    const stale = error?.message.match(/row_not_editable:([0-9a-f,-]+)/)?.[1];
+    if (stale) {
+      return notEditable(stale.split(","));
     }
-    if (!up) {
-      return notEditable([id]); // saved by another tab a moment ago
-    }
-    updated.push(up);
+    console.error("save_import_review failed:", error?.message);
+    return serverError("Could not save your answers. Try again.", { code: "tx_update_failed" });
   }
 
   return NextResponse.json({ transactions: updated });
