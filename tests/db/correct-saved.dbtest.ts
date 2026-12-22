@@ -35,8 +35,6 @@ const correct = async (user: string, id: string, c: Correction): Promise<SaveRes
 
 const categoryId = async (user: string, name: string) =>
   (await db.select<{ id: string }>(user, `select id from public.categories where name = '${name}'`))[0]!.id;
-const close = (user: string, month: string) =>
-  db.exec(user, `insert into public.month_locks (user_id, month) values ('${user}', '${month}-01')`);
 const undo = async (user: string, batch: string) =>
   db.select(user, `select public.undo_statement_import_batch('${batch}') as r`);
 const entries = (user: string) =>
@@ -81,7 +79,7 @@ beforeEach(async () => {
 });
 
 const ok = (changed: number, over: object = {}) =>
-  ({ status: "corrected", changed, closed_others: 0, remembered: false, ...over });
+  ({ status: "corrected", changed, remembered: false, ...over });
 
 describe("correct_saved_payments", () => {
   it("moves an expense to another category and keeps the entry", async () => {
@@ -162,12 +160,10 @@ describe("correct_saved_payments", () => {
     expect(await ledger(db, user)).toEqual(corrected);
   });
 
-  it("keeps the month an old entry counts in, also when that month is closed", async () => {
+  it("keeps the month an old entry counts in", async () => {
     await db.admin(`update public.expense_entries set month = '2026-11-01' where user_id = '${user}'`);
     await correct(user, id, { type: "investment_debit", holding: fund });
     expect((await ledger(db, user)).investments).toMatchObject([{ month: "2026-11" }]);
-    await close(user, "2026-11");
-    expect(await correct(user, id, { type: "ignore" })).toEqual({ status: "month_closed", months: ["2026-11"] });
   });
 
   it("keeps that month for a payment that is left out and put back", async () => {
@@ -175,33 +171,18 @@ describe("correct_saved_payments", () => {
     await correct(user, id, { type: "ignore" });
     await correct(user, id, { type: "own_transfer" });
     expect(await rowOf(user, id)).toMatchObject({ staging_meta: { month: "2026-10" } });
-    await close(user, "2026-10");
-    expect(await correct(user, id, { type: "expense", category: travel })).toEqual({ status: "month_closed", months: ["2026-10"] });
-    await db.exec(user, "delete from public.month_locks");
-    await close(user, "2026-12"); // the month of its date
     expect(await correct(user, id, { type: "expense", category: travel })).toEqual(ok(1));
     expect((await ledger(db, user)).expenses).toMatchObject([{ month: "2026-10" }]);
     expect((await rowOf(user, id)).staging_meta).not.toHaveProperty("month");
   });
 
-  it("refuses a payment in a closed month, and changes nothing", async () => {
-    await close(user, "2026-12");
-    const before = [await ledger(db, user), await rowOf(user, id)];
-    expect(await correct(user, id, { type: "expense", category: travel, remember: true })).toEqual({
-      status: "month_closed", months: ["2026-12"],
-    });
-    expect([await ledger(db, user), await rowOf(user, id)]).toEqual(before);
-    expect([await choices(user), await audits(user)]).toEqual([[], []]);
-  });
-
-  it("changes the others with it, except in closed months", async () => {
+  it("changes the others with it, whichever month they count in", async () => {
     const next = await stage(db, user, [shop("03/12/26", 30), shop("04/12/26", 40)]);
     await save(db, user, next.batch_id);
     const others = await rowIds(db, user, next.batch_id);
     await db.admin(`update public.expense_entries set month = '2026-11-01' where user_id = '${user}' and amount_paise = 4000`);
-    await close(user, "2026-11");
-    expect(await correct(user, id, { type: "expense", category: travel, others })).toEqual(ok(2, { closed_others: 1 }));
-    expect((await entries(user)).map((e) => e.category)).toEqual(["Travel", "Travel", "Other"]);
+    expect(await correct(user, id, { type: "expense", category: travel, others })).toEqual(ok(3));
+    expect((await entries(user)).map((e) => e.category)).toEqual(["Travel", "Travel", "Travel"]);
     expect(await audits(user)).toHaveLength(1);
   });
 

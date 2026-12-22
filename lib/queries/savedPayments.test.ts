@@ -17,7 +17,7 @@ const leftOut = { review_status: "skipped", resolution_type: "own_transfer", lin
 
 beforeEach(() => {
   fake.reset();
-  Object.assign(fake.tables, { imported_transactions: [], expense_entries: [], investment_entries: [], month_locks: [] });
+  Object.assign(fake.tables, { imported_transactions: [], expense_entries: [], investment_entries: [] });
 });
 const add = (id: string, over: object = {}, entryOver: object = {}) => {
   fake.tables.imported_transactions!.push(row(id, over));
@@ -126,7 +126,7 @@ describe("loadSameWay", () => {
     const other = { narration_raw: "UPI-OTHER SHOP-O@EXAMPLE-EXMP0000001-400002-X" };
     for (let i = 0; i < 1_200; i++) fake.tables.imported_transactions!.push(row(`n${i}`, other));
     add("last", { txn_date: "2026-10-05" }, { month: "2026-10-01" });
-    expect(await load("first")).toMatchObject({ ids: ["last"], closed: 0 });
+    expect(await load("first")).toMatchObject({ ids: ["last"] });
   });
 
   it("looks up the entries of many payments in groups", async () => {
@@ -141,15 +141,14 @@ describe("loadSameWay", () => {
     add("waiting", { review_status: "pending" });
     add("friend", { narration_raw: "UPI-A FRIEND-F@EXAMPLE-EXMP0000001-400002-X" });
     add("theirs", { user_id: "u2" }, { user_id: "u2" });
-    expect(await load("a")).toEqual({ ids: [], closed: 0, allByAi: false });
+    expect(await load("a")).toEqual({ ids: [], allByAi: false });
   });
 
-  it("counts those in closed months, by the month they count in", async () => {
+  it("finds them in every month", async () => {
     add("a");
     add("october", { txn_date: "2026-11-01" }, { month: "2026-10-01" });
     add("november", { txn_date: "2026-11-01" }, { month: "2026-11-01" });
-    fake.tables.month_locks!.push({ user_id: "u1", month: "2026-10-01" });
-    expect(await load("a")).toEqual({ ids: ["november"], closed: 1, allByAi: false });
+    expect(await load("a")).toEqual({ ids: ["november", "october"], allByAi: false });
   });
 
   it("says whether the model sorted every one that would change", async () => {
@@ -157,10 +156,7 @@ describe("loadSameWay", () => {
     add("a", { staging_meta: { sorted_by: "ai", chosen: true } });
     add("b", byAi);
     add("c", byAi);
-    // In a closed month, so it does not change and does not count.
-    add("d", { txn_date: "2026-10-05" }, { month: "2026-10-01" });
-    fake.tables.month_locks!.push({ user_id: "u1", month: "2026-10-01" });
-    expect(await load("a")).toEqual({ ids: ["b", "c"], closed: 1, allByAi: true });
+    expect(await load("a")).toEqual({ ids: ["b", "c"], allByAi: true });
     add("e");
     expect(await load("a")).toMatchObject({ ids: ["b", "c", "e"], allByAi: false });
   });
@@ -176,7 +172,7 @@ describe("loadSameWay", () => {
   it("finds nothing for a payment without a payee", async () => {
     add("a", { narration_raw: "400010" });
     add("b", { narration_raw: "400011" });
-    expect(await load("a")).toEqual({ ids: [], closed: 0, allByAi: false });
+    expect(await load("a")).toEqual({ ids: [], allByAi: false });
   });
 });
 

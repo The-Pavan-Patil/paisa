@@ -5,7 +5,6 @@ import { z } from "zod";
 import type { Database } from "@/types/database";
 import { apiError, badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
 import { undoResponse } from "@/lib/http/undo-response";
-import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { reviewGroup } from "@/lib/domain/importReview";
 import { mergeChoice, stagingSortedBy } from "@/lib/domain/stagingMeta";
 import { aiReady } from "@/lib/integrations/openrouter";
@@ -106,10 +105,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ batchId: strin
     );
     const waiting = rows.filter((r) => r.review_status === "pending").map(toSortable);
 
-    const [categories, holdings, closedMonths, ownNames, context] = await Promise.all([
+    const [categories, holdings, ownNames, context] = await Promise.all([
       loadCategories(supabase, user.id),
       loadHoldingRows(supabase, user.id),
-      loadClosedMonths(supabase, user.id),
       loadOwnNames(supabase, user.id, batch.account_holder),
       loadSortContext(supabase, user.id, [...new Set(waiting.map((r) => r.date.slice(0, 7)))]),
     ]);
@@ -137,7 +135,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ batchId: strin
     });
 
     const ai = { on: context.ai.on, ready: aiReady(), newPayees: newPayees.length };
-    return NextResponse.json({ batch, transactions, categories, holdings, closedMonths, ai });
+    return NextResponse.json({ batch, transactions, categories, holdings, ai });
   } catch (e) {
     return lookupFailed(e);
   }

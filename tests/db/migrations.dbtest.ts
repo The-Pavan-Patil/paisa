@@ -22,6 +22,17 @@ describe("migrations on a fresh database", () => {
     ]);
   });
 
+  it("hold nothing of month close: no locks, no carry-forward, no close or reopen, no month-open trigger", async () => {
+    expect(
+      await db.admin(
+        `select to_regclass('public.month_locks') as locks, to_regclass('public.carry_forward_entries') as carry,
+                to_regprocedure('public.close_month(date)') as close, to_regprocedure('public.reopen_months_from(date)') as reopen,
+                to_regprocedure('public.assert_month_open()') as trigger_fn,
+                (select count(*)::int from pg_trigger where tgname like '%_month_open') as triggers`,
+      ),
+    ).toEqual([{ locks: null, carry: null, close: null, reopen: null, trigger_fn: null, triggers: 0 }]);
+  });
+
   it("give a new user a profile and 14 categories", async () => {
     const user = await db.createUser();
     expect(await db.select(user, "select id from public.profiles")).toEqual([{ id: user }]);
@@ -43,9 +54,9 @@ describe("migrations on a fresh database", () => {
       db.exec(
         user,
         `insert into public.categories (user_id, name) values ('${user}', 'Kept?');
-         do $$ begin raise exception 'month_closed:2026-10'; end $$`,
+         do $$ begin raise exception 'refused:2026-10'; end $$`,
       ),
-    ).rejects.toThrow("month_closed:2026-10");
+    ).rejects.toThrow("refused:2026-10");
     expect(await db.select(user, "select name from public.categories where name = 'Kept?'")).toEqual([]);
   });
 
@@ -54,6 +65,9 @@ describe("migrations on a fresh database", () => {
     expect(await db.admin(`select ${json(value)} as v`)).toEqual([{ v: value }]);
   });
 });
+
+/** Drops month close. The stage 1 and 2A checks read objects it drops, so their tests stop before it. */
+const MONTH_CLOSE_CUT = "20261222120000";
 
 /** Runs a go-live check. Each of its rows comes back as "section | item | detail". */
 async function runCheck(target: TestDb, file: string): Promise<string[]> {
@@ -70,7 +84,7 @@ describe("stage 1 go-live", () => {
   const report = (target: TestDb) => runCheck(target, "stage1-preflight.sql");
 
   it("check reads a fresh database", async () => {
-    const fresh = await createTestDb();
+    const fresh = await createTestDb({ migrationsBefore: MONTH_CLOSE_CUT });
     try {
       expect(await report(fresh)).toEqual([
         "1 database | unique index on repeated rows | present",
@@ -127,7 +141,7 @@ describe("stage 1 go-live", () => {
         "5 salary also added as extra credit | 2026-12 | 85000.00 as extra credit, salary is 85000.00",
       ]);
 
-      await old.migrateFrom(STAGE_1);
+      await old.migrateFrom(STAGE_1, MONTH_CLOSE_CUT);
       const after = await report(old);
       expect(after).toContain("1 database | commit function | p_batch_id uuid, p_ids uuid[], p_salary_choices jsonb");
       expect(after.filter((r) => /^[2-5]/.test(r))).toEqual(before.filter((r) => /^[2-5]/.test(r)));
@@ -146,7 +160,7 @@ describe("stage 2A go-live", () => {
     try {
       const database = async () => (await report(target)).filter((r) => r.startsWith("1 "));
       expect(await database()).toEqual(["1 database | stage 1 | MISSING", "1 database | stage 2A | not applied"]);
-      await target.migrateFrom("20261216");
+      await target.migrateFrom("20261216", MONTH_CLOSE_CUT);
       expect(await database()).toEqual(["1 database | stage 1 | applied", "1 database | stage 2A | APPLIED"]);
     } finally {
       await target.drop();

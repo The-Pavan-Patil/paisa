@@ -6,18 +6,13 @@ import {
   addCreditInputSchema,
   addExpenseInputSchema,
   upsertSalaryInputSchema,
-  monthKeySchema,
 } from "@/lib/validation/schemas";
 import { toPgMonthDate } from "@/lib/month";
 import { rupeesToPaise } from "@/lib/money";
-import { closeMonth } from "@/lib/domain/month";
-import { closedMonthFromError, closedMonthMessage, ledgerErrorMessage } from "@/lib/domain/monthLock";
 
-/** A refused write says which month is closed. Any other database message stays in the server, not on the form. */
+/** A database message stays in the server, not on the form. */
 function assertSaved(error: { message: string } | null): void {
-  if (!error) return;
-  const month = closedMonthFromError(error);
-  throw new Error(month ? closedMonthMessage(month) : "Could not save. Try again.");
+  if (error) throw new Error("Could not save. Try again.");
 }
 
 function firstZodMessage(err: import("zod").ZodError): string {
@@ -106,28 +101,6 @@ export async function addExpense(month: string, rupees: number, merchant: string
   revalidatePath("/dashboard");
 }
 
-export async function closeMonthAction(month: string) {
-  const mk = monthKeySchema.safeParse(month);
-  if (!mk.success) {
-    throw new Error("Invalid month");
-  }
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    throw new Error("Unauthorized");
-  }
-
-  try {
-    await closeMonth(supabase, { userId: user.id, month: mk.data });
-  } catch (e) {
-    throw new Error(e instanceof Error ? ledgerErrorMessage(e) : "Could not close the month");
-  }
-  revalidatePath("/monthly");
-  revalidatePath("/dashboard");
-}
-
 /** What a form shows after a submit. Returned, not thrown: a production build hides a thrown message. */
 export type FormResult = { error: string | null };
 
@@ -159,9 +132,4 @@ export async function submitExpenseForm(_previous: FormResult, formData: FormDat
   const merchant = String(formData.get("merchant") ?? "");
   const categoryId = String(formData.get("categoryId") ?? "");
   return formResult(() => addExpense(month, rupees, merchant, categoryId));
-}
-
-export async function submitCloseMonthForm(_previous: FormResult, formData: FormData): Promise<FormResult> {
-  const month = String(formData.get("month") ?? "");
-  return formResult(() => closeMonthAction(month));
 }

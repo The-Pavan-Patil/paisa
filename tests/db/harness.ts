@@ -11,8 +11,8 @@ export interface TestDb {
   exec(userId: string, sql: string): Promise<void>;
   /** As superuser, past RLS. Returns the rows of a query, or nothing for a write. */
   admin<T>(sql: string): Promise<T[]>;
-  /** Applies the migrations left out by `migrationsBefore`. */
-  migrateFrom(name: string): Promise<void>;
+  /** Applies the migrations left out by `migrationsBefore`, or only those that sort before `before`. */
+  migrateFrom(name: string, before?: string): Promise<void>;
   drop(): Promise<void>;
 }
 
@@ -55,7 +55,7 @@ export async function createTestDb(opts: { migrationsBefore?: string } = {}): Pr
       }
       return JSON.parse(await run(asRows(sql))) as T[];
     },
-    migrateFrom: (from) => applyMigrations(socketDir, name, { from }),
+    migrateFrom: (from, before) => applyMigrations(socketDir, name, { from, before }),
     async drop() {
       await runSql(socketDir, "postgres", `drop database if exists ${name} with (force)`);
     },

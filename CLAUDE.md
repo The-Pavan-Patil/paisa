@@ -7,7 +7,7 @@ at the PRD where appropriate. The product spec lives in `Paisa_fintrack_project.
 ## What this project is
 
 Salary-first personal finance ledger for India. Tracks salary, additional credits,
-investments, expenses, carry-forward between months, and bank-statement imports.
+investments, expenses, bank-statement imports, and the savings carried over from month to month.
 Money is stored as `BIGINT paise` (1 INR = 100 paise) for exact arithmetic.
 
 ## Source of truth, in order
@@ -27,7 +27,7 @@ log entry.
 - Never invent business logic when the PRD is unclear — ask or document.
 - Never silently change a calculation formula.
 - Never merge distinct ledger concepts (salary, credit, expense, investment,
-  carry-forward, staged import) into one table.
+  staged import) into one table.
 - **Imported transactions are staging.** They do not affect ledgers until an
   explicit commit. The atomic commit RPC is
   `commit_statement_import_batch(p_batch_id, p_ids, p_salary_choices)`; do not
@@ -65,18 +65,16 @@ log entry.
 ## Invariants
 
 ```text
-remaining_balance = salary + additional_credits + carry_forward_in
-                  − investments − expenses
+remaining_balance = salary + additional_credits − investments − expenses   (the month's own leftover)
+savings_end       = starting balance + the leftovers of every finished month
 ```
 
-- Closing the same month twice must not duplicate carry-forward.
-- A closed month cannot be changed. A trigger on the ledger tables refuses it with
-  `month_closed:YYYY-MM`; read it with `lib/domain/monthLock.ts`.
-- Change ledger rows (salary, credits, investments, expenses, carry-forward) only through RPCs that take the per-user
-  lock (`statement_import:<uid>`) first. The month-lock trigger takes that lock after Postgres has locked the row, so
-  a plain PostgREST update or delete can deadlock (40P01) with an RPC that already holds the lock.
-- Reopening a month must show the impact preview first, and also reopens every
-  later closed month.
+- There is no month close. Nothing locks a month, and nothing carries money forward as a ledger row.
+- Savings carried over are worked out by `savings_by_month()` on every read and never stored. They start from the
+  opening balance of the earliest statement still uploaded; the month in progress (Asia/Kolkata) is not added until
+  it is over; they may go below zero. Its bank check must add up:
+  `bank in − bank out = (leftover − manual) + own transfers + left out + waiting + unaccounted`.
+- Uploads, saves, undos, deletes and corrections take the per-user lock (`statement_import:<uid>`) first.
 - Imported rows never become ledger rows except through the commit RPC or `correct_saved_payments`. Each goes
   to the month of its own date.
 - A salary row confirms a salary that is already set. One bank row per month is the
@@ -99,8 +97,8 @@ remaining_balance = salary + additional_credits + carry_forward_in
 
 ## Distinct concepts — do not collapse
 
-Fixed salary · additional credits · carry-forward in · carry-forward out ·
-expenses · investments · holdings · remembered payees · AI answers · staged imports · month locks · audit events.
+Fixed salary · additional credits · expenses · investments · holdings · remembered payees · AI answers ·
+staged imports · audit events. Savings carried over are derived from these, not a ledger concept of their own.
 
 ## When you change code
 

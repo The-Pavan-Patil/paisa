@@ -5,7 +5,6 @@ export interface NotificationFlags {
   salaryMissing: boolean;
   pendingImports: boolean;
   stalePrices: boolean;
-  suggestCloseMonth: boolean;
 }
 
 export function notificationMessages(flags: NotificationFlags): string[] {
@@ -13,7 +12,6 @@ export function notificationMessages(flags: NotificationFlags): string[] {
   if (flags.salaryMissing) items.push("Salary is not set for this month.");
   if (flags.pendingImports) items.push("Imported bank rows are waiting for review.");
   if (flags.stalePrices) items.push("Portfolio prices look stale.");
-  if (flags.suggestCloseMonth) items.push("Consider closing the month once entries are complete.");
   return items;
 }
 
@@ -23,7 +21,7 @@ export async function loadNotificationFlags(
 ): Promise<NotificationFlags> {
   const monthDate = toPgMonthDate(params.currentMonth);
 
-  const [{ data: salary }, pendingRes, { data: latestPrice }, { data: lock }] = await Promise.all([
+  const [{ data: salary }, pendingRes, { data: latestPrice }] = await Promise.all([
     supabase.from("monthly_salary").select("id").eq("user_id", params.userId).eq("month", monthDate).maybeSingle(),
     supabase
       .from("imported_transactions")
@@ -37,7 +35,6 @@ export async function loadNotificationFlags(
       .order("as_of", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    supabase.from("month_locks").select("id").eq("user_id", params.userId).eq("month", monthDate).maybeSingle(),
   ]);
 
   const pendingCount = pendingRes.count ?? 0;
@@ -50,6 +47,5 @@ export async function loadNotificationFlags(
     salaryMissing: !salary,
     pendingImports: pendingCount > 0,
     stalePrices,
-    suggestCloseMonth: !lock && !!salary,
   };
 }

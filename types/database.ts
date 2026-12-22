@@ -268,60 +268,6 @@ export interface Database {
         };
         Relationships: [];
       };
-      carry_forward_entries: {
-        Row: {
-          id: string;
-          user_id: string;
-          origin_month: string;
-          destination_month: string;
-          amount_paise: number;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          user_id: string;
-          origin_month: string;
-          destination_month: string;
-          amount_paise: number;
-          created_at?: string;
-        };
-        Update: {
-          id?: string;
-          user_id?: string;
-          origin_month?: string;
-          destination_month?: string;
-          amount_paise?: number;
-          created_at?: string;
-        };
-        Relationships: [];
-      };
-      month_locks: {
-        Row: {
-          id: string;
-          user_id: string;
-          month: string;
-          locked_at: string;
-          locked_by: string | null;
-          reason: string | null;
-        };
-        Insert: {
-          id?: string;
-          user_id: string;
-          month: string;
-          locked_at?: string;
-          locked_by?: string | null;
-          reason?: string | null;
-        };
-        Update: {
-          id?: string;
-          user_id?: string;
-          month?: string;
-          locked_at?: string;
-          locked_by?: string | null;
-          reason?: string | null;
-        };
-        Relationships: [];
-      };
       audit_events: {
         Row: {
           id: string;
@@ -700,17 +646,30 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
-      close_month: {
-        Args: { p_month: string };
-        Returns: { carry_forward_id: string; destination_month: string; amount_paise: number }[];
-      };
       investment_totals_by_kind: {
         Args: { p_user_id: string };
         Returns: { kind: InvestmentKind; total_paise: number }[];
       };
-      reopen_months_from: {
-        Args: { p_month: string };
-        Returns: string[];
+      savings_by_month: {
+        Args: { p_at?: string };
+        Returns: {
+          month: string;
+          money_in_paise: number;
+          money_out_paise: number;
+          leftover_paise: number;
+          savings_start_paise: number;
+          savings_end_paise: number;
+          in_progress: boolean;
+          starts_on: string | null;
+          has_statement: boolean;
+          bank_in_paise: number;
+          bank_out_paise: number;
+          own_transfers_paise: number;
+          left_out_paise: number;
+          waiting_paise: number;
+          manual_paise: number;
+          unaccounted_paise: number;
+        }[];
       };
       sip_due: {
         Args: { p_day: number; p_date: string };
@@ -746,7 +705,6 @@ export interface Database {
             }
           | { status: "category_needed"; ids: string[] }
           | { status: "holding_needed"; ids: string[] }
-          | { status: "month_closed"; months: string[] }
           | { status: "rows_not_found"; ids: string[] };
       };
       save_import_review: {
@@ -769,9 +727,8 @@ export interface Database {
           p_mode?: PayeeMode | null;
         };
         Returns:
-          | { status: "corrected"; changed: number; closed_others: number; remembered: boolean }
+          | { status: "corrected"; changed: number; remembered: boolean }
           | { status: "not_found" }
-          | { status: "month_closed"; months: string[] }
           | { status: "category_needed" }
           | { status: "holding_needed" };
       };
@@ -788,16 +745,14 @@ export interface Database {
         Returns:
           | { status: "done"; removed: number }
           | { status: "nothing_to_undo" }
-          | { status: "too_late" }
-          | { status: "month_closed"; months: string[] };
+          | { status: "too_late" };
       };
       delete_statement_import_batch: {
         Args: { p_batch_id: string };
         Returns:
           | { status: "done"; removed: number }
           | { status: "nothing_to_undo" }
-          | { status: "too_late" }
-          | { status: "month_closed"; months: string[] };
+          | { status: "too_late" };
       };
     };
     Enums: {

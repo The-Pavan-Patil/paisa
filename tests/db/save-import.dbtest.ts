@@ -421,15 +421,6 @@ describe("commit_statement_import_batch", () => {
       }
     });
 
-    it("names a closed month when confirming the salary would move an earlier row", async () => {
-      const user = await db.createUser();
-      await setSalary(db, user, "2026-12", 85000);
-      await upload(user, [MONTH[0]!], "keep");
-      await db.exec(user, `insert into public.month_locks (user_id, month) values ('${user}', '2026-12-01')`);
-      const { result } = await upload(user, [MONTH[0]!, MONTH[2]!]);
-      expect(result).toEqual({ status: "month_closed", months: ["2026-12"] });
-    });
-
     it("waits for a save of another upload that has not finished", async () => {
       const user = await db.createUser();
       const first = await stage(db, user, [pay("04/12/26", 85000)]);
@@ -443,37 +434,6 @@ describe("commit_statement_import_batch", () => {
       const [result] = await Promise.all([save(db, user, second.batch_id), slow]);
       expect(outcomes(result)).toEqual(["extra_credit"]);
       expect(await income(user)).toEqual({ salary: [85000], credits: [1200] });
-    });
-  });
-
-  describe("closed months", () => {
-    const close = (user: string, month: string) =>
-      db.exec(user, `insert into public.month_locks (user_id, month) values ('${user}', '${month}-01')`);
-
-    it("name the closed month and write nothing, not even for the open one", async () => {
-      const user = await db.createUser();
-      const { batch_id } = await stage(db, user, [shop("31/10/26", 100), shop("01/11/26", 200)]);
-      await close(user, "2026-10");
-      expect(await save(db, user, batch_id)).toEqual({ status: "month_closed", months: ["2026-10"] });
-      expect(await ledger(db, user)).toEqual(EMPTY);
-
-      const november = await rowIds(db, user, batch_id, "txn_date >= '2026-11-01'");
-      expect(await save(db, user, batch_id, november)).toMatchObject({ saved: 1, waiting: 1 });
-      expect((await ledger(db, user)).expenses).toMatchObject([{ month: "2026-11" }]);
-    });
-
-    it("do not matter for rows that write no entry", async () => {
-      const user = await db.createUser();
-      await setSalary(db, user, "2026-10", 85000);
-      const { batch_id } = await stage(db, user, [pay("04/10/26", 85000), shop("05/10/26", 50)]);
-      await db.exec(user, "update public.imported_transactions set resolution_type = 'ignore' where direction = 'debit'");
-      await close(user, "2026-10");
-      expect(await save(db, user, batch_id)).toMatchObject({
-        status: "saved",
-        saved: 1,
-        left_out: 1,
-        salary: [{ month: "2026-10", outcome: "confirmed" }],
-      });
     });
   });
 

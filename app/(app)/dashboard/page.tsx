@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
+import { loadSavings } from "@/lib/queries/savings";
+import { SavingsCard } from "@/components/savings/SavingsCard";
 import { monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DashboardDeferred } from "@/app/(app)/dashboard/dashboard-deferred";
@@ -15,7 +17,10 @@ export default async function DashboardPage() {
   const supabase = await getSupabaseServer();
 
   const month = monthKeyFromDate(new Date());
-  const bundle = await loadMonthSummaryBundle(supabase, { userId: user.id, month });
+  const [bundle, savings] = await Promise.all([
+    loadMonthSummaryBundle(supabase, { userId: user.id, month }),
+    loadSavings(supabase),
+  ]);
   const s = bundle.summary;
 
   return (
@@ -28,7 +33,6 @@ export default async function DashboardPage() {
       <div className="grid gap-3 md:grid-cols-3">
         <Metric title="Fixed salary" value={formatPaise(s.salaryPaise)} />
         <Metric title="Additional credits" value={formatPaise(s.additionalCreditsPaise)} />
-        <Metric title="Carry forward in" value={formatPaise(s.carryForwardInPaise)} />
         <Metric title="Total available" value={formatPaise(s.totalAvailablePaise)} />
         <Metric title="Total invested" value={formatPaise(s.investmentsPaise)} />
         <Metric title="Total spent" value={formatPaise(s.expensesPaise)} />
@@ -36,6 +40,8 @@ export default async function DashboardPage() {
         <Metric title="Savings rate" value={`${(s.savingsRate * 100).toFixed(1)}%`} />
         <Metric title="Reconciliation score" value={`${(s.reconciliationScore * 100).toFixed(0)}%`} />
       </div>
+
+      <SavingsCard months={savings} />
 
       <Suspense fallback={<DashboardDeferredSkeleton />}>
         <DashboardDeferred month={month} />

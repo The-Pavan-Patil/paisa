@@ -12,14 +12,6 @@ export const monthKeySchema = z
     return year >= 2000 && year <= 2100;
   }, "Year must be between 2000 and 2100");
 
-export const closeMonthBodySchema = z.object({
-  confirm: z.boolean().optional(),
-});
-
-export const reopenMonthBodySchema = z.object({
-  confirm: z.boolean(),
-});
-
 // AUDIT H4: every server-action input goes through one of these schemas.
 // `rupees` is finite + positive; `description`/`merchant` are trimmed + length-capped.
 /** ₹100 crore. Above it a bigint column or a float starts to lose paise, so no form takes more. */

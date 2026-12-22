@@ -3,7 +3,8 @@
 | Feature | Unit | Integration | E2E | RLS | Status |
 |---------|------|-------------|-----|-----|--------|
 | Month summary / savings rate | Yes | — | — | — | Done |
-| Month close / reopen | Yes | Yes (Postgres) | — | Yes (Postgres) | Done |
+| Month close / reopen | — | — | — | — | Retired 2026-12-22 (cut) |
+| Savings carried over | Yes | Yes (Postgres) | — | Yes (Postgres) | Done |
 | Statement parsing, completeness check, row identity | Yes | Owner's real files (`PAISA_STATEMENTS`, local only): not run yet | — | — | Invented files only |
 | Upload, part saves, salary, undo, delete | Yes | Yes (Postgres) | — | Yes (Postgres) | Done |
 | Review sheet and history table | Rules only | — | — | — | Needs jsdom or Playwright |

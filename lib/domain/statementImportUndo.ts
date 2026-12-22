@@ -1,21 +1,16 @@
-import { closedMonthFromError } from "@/lib/domain/monthLock";
 import type { DbClient } from "@/types/supabase";
 
 /** `removed` counts ledger entries. Any status other than `done` means nothing was changed. */
 export type UndoOutcome =
   | { status: "done"; removed: number }
   | { status: "nothing_to_undo" }
-  | { status: "too_late" }
-  | { status: "month_closed"; months: string[] };
+  | { status: "too_late" };
 
 export function undoOutcomeFrom(result: {
   data: UndoOutcome | null;
   error: { message: string } | null;
 }): UndoOutcome {
   if (result.data) return result.data;
-  // The month was closed between the function's own check and the write. The trigger refused it.
-  const closed = closedMonthFromError(result.error);
-  if (closed) return { status: "month_closed", months: [closed] };
   throw new Error(result.error?.message ?? "Undo failed");
 }
 

@@ -1,12 +1,11 @@
-import { formatMonthLabel } from "@/lib/month";
 import type { Sorted } from "@/lib/sorting/sortRows";
 
 const UNDO_WINDOW_MS = 7 * 86_400_000;
 
 /** What the owner can still do with a row of an upload. Only `editable` rows can be changed or saved. */
-export type RowAccess = "editable" | "saved" | "left_out" | "repeat" | "month_closed";
+export type RowAccess = "editable" | "saved" | "left_out" | "repeat";
 
-export function rowAccess(row: { review_status: string; txn_date: string }, closedMonths: string[]): RowAccess {
+export function rowAccess(row: { review_status: string }): RowAccess {
   switch (row.review_status) {
     case "imported":
       return "saved";
@@ -16,12 +15,12 @@ export function rowAccess(row: { review_status: string; txn_date: string }, clos
     case "duplicate":
       return "repeat";
     default:
-      return closedMonths.includes(row.txn_date.slice(0, 7)) ? "month_closed" : "editable";
+      return "editable";
   }
 }
 
 /** Why a row cannot be changed, or null when it can. */
-export function rowAccessText(access: RowAccess, txnDate: string): string | null {
+export function rowAccessText(access: RowAccess): string | null {
   switch (access) {
     case "editable":
       return null;
@@ -31,8 +30,6 @@ export function rowAccessText(access: RowAccess, txnDate: string): string | null
       return "Left out";
     case "repeat":
       return "Already imported";
-    case "month_closed":
-      return `${formatMonthLabel(txnDate.slice(0, 7))} is closed`;
   }
 }
 

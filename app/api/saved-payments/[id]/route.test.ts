@@ -31,7 +31,7 @@ const post = async (b: unknown = body(), id = PAYMENT) => {
 const answer = (data: object | null, message?: string) => {
   fake.results.correct_saved_payments = { data, error: message ? { message } : null };
 };
-const DONE = { status: "corrected", changed: 1, closed_others: 0, remembered: true };
+const DONE = { status: "corrected", changed: 1, remembered: true };
 
 beforeEach(() => {
   fake.reset();
@@ -45,19 +45,18 @@ beforeEach(() => {
     imported_transactions: rows,
     expense_entries: rows.map((r) => ({ id: r.id, user_id: r.user_id, month: "2026-12-01", category_id: "c1" })),
     investment_entries: [],
-    month_locks: [],
   });
   answer(DONE);
 });
 
 describe("GET /api/saved-payments/[id]", () => {
   it("says which other payments were sorted the same way", async () => {
-    expect(await get()).toEqual({ status: 200, json: { others: { ids: [OTHER], closed: 0, allByAi: false } } });
+    expect(await get()).toEqual({ status: 200, json: { others: { ids: [OTHER], allByAi: false } } });
   });
 
   it("says when the model sorted every other one", async () => {
     Object.assign(fake.tables.imported_transactions![1]!, { staging_meta: { sorted_by: "ai" } });
-    expect(await get()).toEqual({ status: 200, json: { others: { ids: [OTHER], closed: 0, allByAi: true } } });
+    expect(await get()).toEqual({ status: 200, json: { others: { ids: [OTHER], allByAi: true } } });
   });
 
   it("does not know a payment of someone else, or an id that is not one", async () => {
@@ -66,16 +65,16 @@ describe("GET /api/saved-payments/[id]", () => {
   });
 
   it("answers 500 when a lookup fails", async () => {
-    fake.failing.add("month_locks");
+    fake.failing.add("expense_entries");
     expect(await get()).toMatchObject({ status: 500, json: { error: { code: "lookup_failed" } } });
   });
 });
 
 describe("POST /api/saved-payments/[id]", () => {
   it("corrects the payment and the others that were shown, and remembers the payee", async () => {
-    answer({ ...DONE, changed: 2, closed_others: 1 });
+    answer({ ...DONE, changed: 2 });
     expect(await post(body({ otherIds: [OTHER] }))).toEqual({
-      status: 200, json: { changed: 2, closedOthers: 1, remembered: true },
+      status: 200, json: { changed: 2, remembered: true },
     });
     expect(fake.calls).toEqual([
       {
@@ -113,7 +112,6 @@ describe("POST /api/saved-payments/[id]", () => {
 
   it.each([
     [{ status: "not_found" }, 404, "not_found", "This payment is no longer saved. Reload the page."],
-    [{ status: "month_closed", months: ["2026-12"] }, 409, "month_closed", "December 2026 is closed. Reopen it to make changes."],
     [{ status: "category_needed" }, 400, "category_needed", "Choose a category."],
     [{ status: "holding_needed" }, 400, "holding_needed", "Choose a holding."],
   ])("answers %j", async (outcome, status, code, message) => {
@@ -122,9 +120,7 @@ describe("POST /api/saved-payments/[id]", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("says so when the month was closed a moment ago, and when the correction fails", async () => {
-    answer(null, "month_closed:2026-12");
-    expect(await post()).toMatchObject({ status: 409, json: { error: { code: "month_closed" } } });
+  it("says so when the correction fails", async () => {
     answer(null, "connection lost");
     expect(await post()).toMatchObject({ status: 500, json: { error: { code: "correction_failed" } } });
   });

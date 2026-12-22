@@ -8,7 +8,6 @@ describe("notificationMessages", () => {
         salaryMissing: false,
         pendingImports: false,
         stalePrices: false,
-        suggestCloseMonth: false,
       }),
     ).toEqual([]);
   });
@@ -18,7 +17,6 @@ describe("notificationMessages", () => {
       salaryMissing: true,
       pendingImports: false,
       stalePrices: false,
-      suggestCloseMonth: false,
     });
     expect(msgs.some((m) => m.includes("Salary"))).toBe(true);
   });

@@ -71,7 +71,6 @@ describe("POST /api/import/batches/[batchId]/commit", () => {
       { status: "salary_choice_needed", rows: [{ id: ROW, month: "2026-11", current_paise: 1, statement_paise: 2 }] },
       { rows: [{ id: ROW, month: "2026-11", currentPaise: 1, statementPaise: 2 }] },
     ],
-    [409, { status: "month_closed", months: ["2026-10"] }, { months: ["2026-10"] }],
     [400, { status: "category_needed", ids: [ROW] }, { ids: [ROW] }],
     [400, { status: "holding_needed", ids: [ROW] }, { ids: [ROW] }],
     [404, { status: "rows_not_found", ids: [ROW] }, { ids: [ROW] }],
@@ -82,19 +81,6 @@ describe("POST /api/import/batches/[batchId]/commit", () => {
     expect(json.error).toMatchObject({ code: outcome.status, details });
     expect(json.error.message).toBeTruthy();
     expect(stubs.revalidatePath).not.toHaveBeenCalled();
-  });
-
-  it("names the closed month in the message", async () => {
-    returns({ status: "month_closed", months: ["2026-10"] });
-    const { json } = await save({ transactionIds: [ROW] });
-    expect(json.error.message).toBe("October 2026 is closed. Reopen it to make changes.");
-  });
-
-  it("treats a month closed during the save the same way", async () => {
-    stubs.rpc.mockResolvedValue({ data: null, error: { message: "month_closed:2026-10" } });
-    const { status, json } = await save({ transactionIds: [ROW] });
-    expect(status).toBe(409);
-    expect(json.error).toMatchObject({ code: "month_closed", details: { months: ["2026-10"] } });
   });
 
   it("reports any other database error in the envelope", async () => {

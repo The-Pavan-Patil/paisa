@@ -12,7 +12,7 @@ import { isUnfinished } from "@/lib/domain/importReview";
 import { changesOthers, type CorrectionInput, type SavedPayment, type SavedType } from "@/lib/domain/savedPayments";
 import { useAsyncAction } from "@/lib/hooks/use-async-action";
 
-type Others = { ids: string[]; closed: number; allByAi: boolean };
+type Others = { ids: string[]; allByAi: boolean };
 type ErrorBody = { error?: { message?: string } };
 
 /** The form that corrects one saved payment, and offers the payee's others with it. */
@@ -99,7 +99,7 @@ export function ChangePayment({
       ? "Looking for other payments to the same payee…"
       : others === "failed"
         ? "Could not check for other payments to the same payee."
-        : alsoChangeText({ open: others.ids.length, closed: others.closed });
+        : alsoChangeText(others.ids.length);
 
   return (
     <form

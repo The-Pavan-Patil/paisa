@@ -12,7 +12,7 @@ const stubs = vi.hoisted(() => {
     from,
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u1" } } }) },
   };
-  return { insert, upsert, from, supabase, closeMonth: vi.fn() };
+  return { insert, upsert, from, supabase };
 });
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -23,12 +23,9 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
 
-vi.mock("@/lib/domain/month", () => ({ closeMonth: stubs.closeMonth }));
-
 import {
   addCredit,
   addExpense,
-  submitCloseMonthForm,
   submitCreditForm,
   submitExpenseForm,
   submitSalaryForm,
@@ -114,11 +111,6 @@ describe("ledger server actions: database errors", () => {
   ];
 
   for (const [name, write, method] of writes) {
-    it(`${name} says which month is closed`, async () => {
-      stubs[method].mockResolvedValueOnce({ data: null, error: { message: "month_closed:2026-10" } });
-      await expect(write()).rejects.toThrow("October 2026 is closed. Reopen it to make changes.");
-    });
-
     it(`${name} never shows a raw database message`, async () => {
       stubs[method].mockResolvedValueOnce({ data: null, error: { message: 'value "1e20" is out of range for type bigint' } });
       await expect(write()).rejects.toThrow(/^Could not save\. Try again\.$/);
@@ -133,23 +125,16 @@ describe("ledger forms", () => {
     for (const [key, value] of Object.entries({ month: "2026-10", rupees: "500", ...fields })) data.set(key, value);
     return data;
   };
-  const closed = { data: null, error: { message: "month_closed:2026-10" } };
-  const message = "October 2026 is closed. Reopen it to make changes.";
+  const failed = { data: null, error: { message: "connection reset" } };
+  const message = "Could not save. Try again.";
 
   it.each([
     ["salary", submitSalaryForm, {}, "upsert"],
     ["credit", submitCreditForm, { description: "Refund" }, "insert"],
     ["expense", submitExpenseForm, { merchant: "Coffee", categoryId: "00000000-0000-0000-0000-000000000001" }, "insert"],
-  ] as const)("%s returns the closed month's message, and nothing after a good save", async (_name, submit, fields, method) => {
-    stubs[method].mockResolvedValueOnce(closed);
+  ] as const)("%s returns a plain message on failure, and nothing after a good save", async (_name, submit, fields, method) => {
+    stubs[method].mockResolvedValueOnce(failed);
     expect(await submit({ error: null }, form(fields))).toEqual({ error: message });
     expect(await submit({ error: message }, form(fields))).toEqual({ error: null });
-  });
-
-  it("close month names the later closed month that stops it", async () => {
-    stubs.closeMonth.mockRejectedValueOnce(new Error("month_closed:2026-11"));
-    expect(await submitCloseMonthForm({ error: null }, form({}))).toEqual({
-      error: "November 2026 is closed. Reopen it to make changes.",
-    });
   });
 });

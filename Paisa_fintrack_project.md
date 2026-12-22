@@ -16,8 +16,8 @@ The product must feel like a finance tool, not a note-taking app. The UI should 
 ### Monthly balance formula
 
 ```text
-Total Available = Fixed Salary + Additional Credits + Previous Month Carry Forward
-Remaining Balance = Total Available - Investments - Expenses
+Total Available = Fixed Salary + Additional Credits
+Remaining Balance = Total Available - Investments - Expenses   (the month's own leftover)
 ```
 
 ### Source of truth
@@ -26,12 +26,12 @@ Remaining Balance = Total Available - Investments - Expenses
 - Additional credits are separate from salary.
 - Investments and expenses are separate ledgers.
 - Remaining balance is computed, never manually edited.
-- Carry-forward is system-generated, but can be re-generated safely.
+- Savings carried over are worked out from the saved rows on every read, never stored (see "Savings carried over").
 - Imported AA transactions must remain reviewable before persistence.
 
 ## Product goals
 
-- Let the user track every rupee from salary to spend/investment/carry-forward.
+- Let the user track every rupee from salary to spend/investment/savings.
 - Reduce manual entry using bank-import assisted categorization.
 - Show yearly savings and spending trends clearly.
 - Show portfolio allocation, principal, current value, and gain/loss.
@@ -55,7 +55,7 @@ Remaining Balance = Total Available - Investments - Expenses
 - As a user, if I receive extra money, I can add it as additional credit.
 - As a user, I can import transactions from my linked bank account and selectively add them to my ledgers.
 - As a user, I can see which imported items were skipped, imported, or deduplicated.
-- As a user, I can trust that carry-forward is correct and traceable.
+- As a user, I can see how much was left over each month, and in which month savings were used.
 
 ## Information architecture
 
@@ -106,12 +106,12 @@ Required elements:
 - Tabs: Investments, Expenses
 - Quick import CTA from bank
 - Inline tables for current month entries
-- Month close action
+- Left over this month (so far, for the month in progress), savings at its start and end, and the bank check
 
 Required behavior:
 - All edits recalculate banner metrics optimistically.
 - User cannot directly edit computed remaining balance.
-- Carry-forward entry is visible but read-only unless month is reopened through a controlled action.
+- No month is ever closed or locked. Savings follow the rows as they change.
 
 ### Imports & Review
 
@@ -148,8 +148,7 @@ Required sections:
 - Per instrument drilldown
 - Cash/remaining balance bucket
 
-Gap to fix:
-The current PRD mixes remaining balance into investment entries. That is acceptable for a unified net-worth view, but implementation should distinguish **cash carry-forward** from market investments at the data model level. Cash carry-forward should not be treated as a market-priced instrument.
+Savings are cash left in the bank account. They are not an investment and not part of the portfolio.
 
 ### Analytics
 
@@ -179,9 +178,6 @@ Required sections:
 - Export data
 - Danger zone for reset/rebuild current month
 
-Missing feature to add:
-- **Month lock**. Once a month is closed, it becomes locked. Any later edits create an audit event and require explicit unlock.
-
 ## Functional requirements
 
 ### Salary and credits
@@ -195,7 +191,7 @@ Missing feature to add:
 ### Investments
 
 - Investments reduce available balance.
-- Supported types: mutual fund, gold, FD, stock, PPF, NPS, cash carry-forward, other.
+- Supported types: mutual fund, gold, FD, stock, PPF, NPS, other. (`cash_carry_forward` stays in the database enum; nothing writes it.)
 - Mutual fund entries store scheme code when available.
 - Gold entries must support units in grams and optional purity metadata.
 - FD entries must support maturity date and expected maturity amount.
@@ -214,15 +210,21 @@ Missing feature to add:
 Missing feature to add:
 - **Transfer exclusion**. Bank transfers between own accounts should not count as expense or credit by default.
 
-### Carry-forward
+### Savings carried over
 
-- Carry-forward is generated on close month.
-- Carry-forward must have origin month reference.
-- Reclosing a month must be idempotent.
-- If prior carry-forward exists, regenerate safely after user confirmation.
+Replaces month close, carry-forward and month locks (cut by the owner on 2026-12-22; spec
+`docs/superpowers/specs/2026-12-22-savings-carry-over-design.md`).
 
-Missing feature to add:
-- **Month reopening flow** with impact preview before recalculation.
+- Leftover of a month = salary + additional credits − expenses − investments of that month, from the saved ledger rows.
+  Own transfers, left-out rows and rows still waiting do not count.
+- A positive leftover adds to savings; a negative one uses them. Savings can go below zero ("short by ₹X").
+- Savings start from the opening balance of the earliest statement still uploaded, in that statement's month. With
+  none, they start at 0 from the first month with rows ("Starting balance unknown").
+- The month in progress (Indian time) shows its leftover so far and is added to savings only once it is over.
+- Worked out by `savings_by_month()` on every read; nothing is stored, so undo, corrections and new uploads show at once.
+- Each month has a bank check: bank in − out = (leftover − typed by hand) + own transfers + left out + waiting +
+  not explained. "Not explained" should be 0. A month with no statement says so.
+- One bank account (HDFC). Savings are not re-anchored to a later statement's balance.
 
 ### Imports
 
@@ -257,14 +259,12 @@ Missing feature to add:
 - additional_credit_entries
 - investment_entries
 - expense_entries
-- carry_forward_entries
 - price_snapshots
 - aa_consents
 - import_batches
 - imported_transactions
 - categories
 - audit_events
-- month_locks
 
 ### Critical schema additions missing in prior PRD
 
@@ -323,17 +323,6 @@ Suggested fields:
 - source
 - created_at
 
-#### month_locks
-Protect closed months.
-
-Suggested fields:
-- id
-- user_id
-- month
-- locked_at
-- locked_by
-- reason
-
 ## APIs
 
 ### External APIs
@@ -345,8 +334,6 @@ Suggested fields:
 ### Internal APIs required
 
 - `/api/months/[month]/summary`
-- `/api/months/[month]/close`
-- `/api/months/[month]/reopen`
 - `/api/imports/fetch`
 - `/api/imports/batches`
 - `/api/imports/batches/[id]`
@@ -364,7 +351,7 @@ Prior PRD had route ideas but not a clear separation between summary, import sta
 ### Canonical computations
 
 ```text
-Total Available = Salary + Additional Credits + Carry Forward In
+Total Available = Salary + Additional Credits
 Total Outflow = Expenses + Investments
 Remaining Balance = Total Available - Total Outflow
 Savings Rate = (Total Available - Expenses) / Total Available
@@ -372,8 +359,7 @@ Savings Rate = (Total Available - Expenses) / Total Available
 
 ### Important implementation rules
 
-- Carry-forward into a month counts in total available.
-- Carry-forward out of a month is derived from remaining balance after close.
+- Savings carried over are shown beside a month's remaining balance, never added into it.
 - Investments are not expenses.
 - Refunds are credits, not negative expenses.
 - Transfers to own account are ignored or flagged for review.
@@ -389,7 +375,6 @@ Savings Rate = (Total Available - Expenses) / Total Available
 - Bank descriptions with low merchant quality.
 - Imported transaction later manually edited.
 - Deleted imported entry should preserve audit trail.
-- Month reopened after portfolio refresh.
 - Fund renamed but scheme code unchanged.
 
 ## UX principles
@@ -409,7 +394,7 @@ Add these missing analytics:
 - Reconciliation score by month
 - Manual vs imported entry ratio
 - Additional credits composition by type
-- Cash carry-forward trend
+- Savings trend
 - Investment contribution heatmap by month
 
 ## Exports
@@ -426,7 +411,6 @@ Future export:
 ## Notifications and reminders
 
 Missing but valuable features:
-- Reminder to close month
 - Reminder when salary not set for current month
 - Reminder when imported transactions are pending review
 - Reminder when portfolio prices are stale
@@ -438,12 +422,12 @@ Must include:
 - Integration tests for import review and resolution
 - RLS tests for all tables
 - Route tests for protected APIs
-- E2E tests for close month and reopen month
+- Database tests for `savings_by_month()`
 
 Critical invariant tests:
 - Remaining balance must always equal derived formula.
 - Undo import must restore previous derived totals.
-- Reclosing same month cannot duplicate carry-forward.
+- Savings follow undo, corrections and deleted uploads at once.
 
 ## Observability
 
@@ -459,7 +443,7 @@ Missing but important:
 Core ledger model, auth, salary/credits/investments/expenses, dashboard.
 
 ### Phase 2
-Carry-forward, locks, audit events, imports staging tables.
+Audit events, imports staging tables. (Carry-forward and month locks were built here and later cut for savings carried over.)
 
 ### Phase 3
 Setu AA integration, review workflow, undo import, reconciliation score.
@@ -489,6 +473,6 @@ Portfolio valuation, historical charts, notifications, exports.
 
 - User can run the app monthly without spreadsheet backup.
 - Every imported item is reviewable and auditable.
-- Derived totals remain consistent after edits, imports, closes, and reopens.
-- Portfolio and cash carry-forward are clearly separated in UI and storage.
+- Derived totals and savings remain consistent after edits, imports, undos and corrections.
+- Portfolio and savings (cash in the account) are clearly separated in UI and storage.
 - Cursor can implement feature-by-feature without ambiguous product logic.

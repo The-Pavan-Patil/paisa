@@ -4,11 +4,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { updateDefaultSalaryTemplate, updateEmployerName, updateUserName } from "@/app/actions/profile";
-import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
 import { SettingsForm } from "@/components/settings/SettingsForm";
 import { AiSortingSwitch } from "@/components/settings/AiSortingSwitch";
 import { Payees } from "@/components/settings/Payees";
-import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { aiReady } from "@/lib/integrations/openrouter";
 import { loadPayees } from "@/lib/queries/payees";
 import { monthKeyFromDate } from "@/lib/month";
@@ -27,13 +25,12 @@ export default async function SettingsPage() {
   }
   const supabase = await getSupabaseServer();
 
-  const [{ data: profileRaw }, closedMonths, payees] = await Promise.all([
+  const [{ data: profileRaw }, payees] = await Promise.all([
     supabase
       .from("profiles")
       .select("id, email, full_name, employer_name, default_salary_paise, ai_sorting")
       .eq("id", user.id)
       .maybeSingle(),
-    loadClosedMonths(supabase, user.id),
     loadPayees(supabase, user.id),
   ]);
   const profile = profileRaw as ProfileRow | null;
@@ -158,15 +155,6 @@ export default async function SettingsPage() {
           <Link className="underline" href="/api/audit" target="_blank" rel="noreferrer">
             Open JSON audit feed
           </Link>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Reopen a month</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ReopenMonthPanel closedMonths={closedMonths} />
         </CardContent>
       </Card>
     </div>

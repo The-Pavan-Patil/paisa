@@ -53,7 +53,6 @@ export async function GET(req: Request) {
       [
         ["summary", "salary", bundle.summary.salaryPaise],
         ["summary", "additional_credits", bundle.summary.additionalCreditsPaise],
-        ["summary", "carry_forward_in", bundle.summary.carryForwardInPaise],
         ["summary", "investments", bundle.summary.investmentsPaise],
         ["summary", "expenses", bundle.summary.expensesPaise],
         ["summary", "remaining", bundle.summary.remainingBalancePaise],
