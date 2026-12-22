@@ -63,7 +63,7 @@ describe("POST /api/import/upload", () => {
     stubs.failing.add("profiles");
     const { status, json } = await upload(buildHdfcWorkbook({ ...december, txns: DECEMBER }));
     expect(status).toBe(500);
-    expect(json.error).toEqual({ code: "lookup_failed", message: "connection lost" });
+    expect(json.error).toEqual({ code: "lookup_failed", message: "Could not read your account. Try again." });
     expect(stubs.rpc).not.toHaveBeenCalled();
   });
 
@@ -155,10 +155,10 @@ describe("POST /api/import/upload", () => {
     expect(stubs.rpc).not.toHaveBeenCalled();
   });
 
-  it("reports a database error in the envelope", async () => {
+  it("reports a database error in the envelope, without its message", async () => {
     stubs.rpc.mockResolvedValue({ data: null, error: { message: "connection lost" } });
     const { status, json } = await upload(buildHdfcWorkbook({ ...december, txns: DECEMBER }));
     expect(status).toBe(500);
-    expect(json.error).toMatchObject({ code: "stage_failed", message: "connection lost" });
+    expect(json.error).toMatchObject({ code: "stage_failed", message: "Could not store the statement. Try again." });
   });
 });

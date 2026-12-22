@@ -749,6 +749,10 @@ export interface Database {
           | { status: "month_closed"; months: string[] }
           | { status: "rows_not_found"; ids: string[] };
       };
+      save_import_review: {
+        Args: { p_batch_id: string; p_patches: Json };
+        Returns: Database["public"]["Tables"]["imported_transactions"]["Row"][];
+      };
       delete_holding: {
         Args: { p_id: string };
         Returns: { status: "deleted" } | { status: "in_use"; entries: number } | { status: "not_found" };

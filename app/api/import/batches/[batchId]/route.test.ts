@@ -36,8 +36,20 @@ const row = (id: string) => fake.tables.imported_transactions!.find((r) => r.id 
 /** The waiting row as the next GET shows it. */
 const shown = async (id = WAITING) => (await get()).json.transactions.find((t: { id: string }) => t.id === id);
 
+/** What `save_import_review` does: all the patches, or none when a row is no longer waiting. */
+const saveReview = (args: Record<string, unknown>) => {
+  const patches = args.p_patches as { id: string }[];
+  const rows = fake.tables.imported_transactions!;
+  const editable = (id: string) =>
+    rows.find((r) => r.id === id && r.batch_id === args.p_batch_id && r.user_id === "u1" && r.review_status === "pending");
+  const missing = patches.filter((p) => !editable(p.id)).map((p) => p.id);
+  if (missing.length) return { data: null, error: { message: `row_not_editable:${missing.join(",")}` } };
+  return { data: patches.map((p) => Object.assign(editable(p.id)!, p)), error: null };
+};
+
 beforeEach(() => {
   fake.reset();
+  fake.functions.save_import_review = saveReview;
   Object.assign(fake.tables, {
     profiles: [{ id: "u1", employer_name: null, default_salary_paise: null }],
     import_batches: [{ id: BATCH, user_id: "u1" }],
@@ -216,6 +228,35 @@ describe("PATCH /api/import/batches/[batchId]", () => {
       staging_meta: { own_account: false, chosen: true, remember: true, mode: null, sorted_by: null },
       review_status: "pending",
     });
+  });
+
+  it("saves all the rows in one database call", async () => {
+    fake.tables.imported_transactions!.push(tx(uuid(9)));
+    const { status, json } = await patch([item(), item({ id: uuid(9), resolved_category: "Travel" })]);
+    const calls = fake.calls.filter((c) => c.name === "save_import_review");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args).toMatchObject({ p_batch_id: BATCH, p_patches: [{ id: WAITING }, { id: uuid(9) }] });
+    expect(status).toBe(200);
+    expect(json.transactions).toMatchObject([
+      { id: WAITING, resolved_category_name: "Food" },
+      { id: uuid(9), resolved_category_name: "Travel" },
+    ]);
+  });
+
+  it("answers 409 when a row was saved by another tab after the check, and changes none", async () => {
+    fake.tables.imported_transactions!.push(tx(uuid(9)));
+    fake.functions.save_import_review = () => ({ data: null, error: { message: `row_not_editable:${uuid(9)}` } });
+    const { status, json } = await patch([item(), item({ id: uuid(9) })]);
+    expect(status).toBe(409);
+    expect(json.error).toMatchObject({ code: "row_not_editable", details: { ids: [uuid(9)] } });
+    expect(row(WAITING).resolution_type).toBe("pending");
+  });
+
+  it("does not show the database's message when the save fails", async () => {
+    fake.functions.save_import_review = () => ({ data: null, error: { message: 'relation "x" does not exist' } });
+    const { status, json } = await patch([item()]);
+    expect(status).toBe(500);
+    expect(json.error).toEqual({ code: "tx_update_failed", message: "Could not save your answers. Try again." });
   });
 
   it("can store more than 1,000 rows at once", async () => {

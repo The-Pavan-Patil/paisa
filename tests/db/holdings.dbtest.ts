@@ -122,6 +122,21 @@ describe("holdings", () => {
     expect(await db.select(owner, "select id, name from public.holdings")).toEqual([{ id, name: FUND.name }]);
   });
 
+  it("keep one fund once for each owner, however its code is written", async () => {
+    const [owner, other] = [await db.createUser(), await db.createUser()];
+    await addHolding(owner);
+    for (const code of ["100001", " 100001 "]) {
+      await expect(addHolding(owner, { ...FUND, name: "Same fund again", scheme_code: code })).rejects.toThrow(
+        /holdings_user_fund_unique/,
+      );
+    }
+    await addHolding(owner, { ...FUND, scheme_code: "100002" });
+    await addHolding(other); // another owner may hold it
+    await addHolding(owner, { type: "other", name: "PPF" });
+    await addHolding(owner, { type: "other", name: "PPF" }); // only funds have a code to compare
+    expect(await db.select(owner, "select id from public.holdings")).toHaveLength(4);
+  });
+
   it("do not stop an account from being deleted", async () => {
     const user = await db.createUser();
     const id = await addHolding(user);
@@ -136,7 +151,7 @@ describe("holdings", () => {
 describe("delete_holding", () => {
   it("removes an unused holding, and its choice from every statement row", async () => {
     const user = await db.createUser();
-    const [id, kept] = [await addHolding(user), await addHolding(user, { ...FUND, name: "Another Fund" })];
+    const [id, kept] = [await addHolding(user), await addHolding(user, { ...FUND, name: "Another Fund", scheme_code: "100002" })];
     await addRow(user, { holding_id: id, resolution_type: "investment_debit" });
     await addRow(user, { holding_id: id, resolution_type: "investment_debit", review_status: "skipped" });
     await addRow(user, { holding_id: kept });

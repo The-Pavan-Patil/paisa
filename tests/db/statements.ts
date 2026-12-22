@@ -44,7 +44,9 @@ const CONTEXT: SortContext = {
   ai: { on: false, answers: [] },
 };
 
-/** Adds a fund, which is all an investment needs to be saved. */
+let nextCode = 100_001;
+
+/** Adds a fund, which is all an investment needs to be saved. A fund is held once, so each gets a code of its own. */
 export async function addFund(
   db: TestDb,
   userId: string,
@@ -57,7 +59,7 @@ export async function addFund(
   } = {},
 ): Promise<string> {
   const id = randomUUID();
-  const row = { id, user_id: userId, type: "fund", name: "Example Fund", scheme_code: "100001", ...values };
+  const row = { id, user_id: userId, type: "fund", name: "Example Fund", scheme_code: String(nextCode++), ...values };
   const columns = Object.keys(row).join(", ");
   await db.exec(
     userId,

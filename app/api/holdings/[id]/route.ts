@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { holdingColumns, holdingInputSchema } from "@/lib/domain/holdings";
 import { apiError, badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
-import { fundProblem } from "@/lib/http/fund-check";
+import { fundProblem, fundTaken, isFundTaken } from "@/lib/http/fund-check";
 import { createClient } from "@/lib/supabase/server";
 
 type Context = { params: Promise<{ id: string }> };
@@ -38,7 +38,8 @@ export async function PATCH(req: Request, ctx: Context) {
     .eq("user_id", user.id)
     .maybeSingle();
   if (currentError) {
-    return serverError(currentError.message, { code: "lookup_failed" });
+    console.error("loading a holding failed:", currentError.message);
+    return serverError("Could not load this holding. Try again.", { code: "lookup_failed" });
   }
   if (!current) {
     return gone();
@@ -67,7 +68,9 @@ export async function PATCH(req: Request, ctx: Context) {
     .select("*")
     .maybeSingle();
   if (error) {
-    return serverError(error.message, { code: "save_failed" });
+    if (isFundTaken(error)) return fundTaken();
+    console.error("saving a holding failed:", error.message);
+    return serverError("Could not save the holding. Try again.", { code: "save_failed" });
   }
   if (!holding) {
     return gone();
@@ -93,7 +96,8 @@ export async function DELETE(_req: Request, ctx: Context) {
 
   const { data, error } = await supabase.rpc("delete_holding", { p_id: id.data });
   if (error || !data) {
-    return serverError(error?.message ?? "Delete failed", { code: "delete_failed" });
+    console.error("deleting a holding failed:", error?.message);
+    return serverError("Could not delete the holding. Try again.", { code: "delete_failed" });
   }
   switch (data.status) {
     case "not_found":
