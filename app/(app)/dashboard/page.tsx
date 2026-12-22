@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
+import { loadSavings } from "@/lib/queries/savings";
+import { SavingsCard } from "@/components/savings/SavingsCard";
 import { monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DashboardDeferred } from "@/app/(app)/dashboard/dashboard-deferred";
@@ -15,7 +17,10 @@ export default async function DashboardPage() {
   const supabase = await getSupabaseServer();
 
   const month = monthKeyFromDate(new Date());
-  const bundle = await loadMonthSummaryBundle(supabase, { userId: user.id, month });
+  const [bundle, savings] = await Promise.all([
+    loadMonthSummaryBundle(supabase, { userId: user.id, month }),
+    loadSavings(supabase),
+  ]);
   const s = bundle.summary;
 
   return (
@@ -35,6 +40,8 @@ export default async function DashboardPage() {
         <Metric title="Savings rate" value={`${(s.savingsRate * 100).toFixed(1)}%`} />
         <Metric title="Reconciliation score" value={`${(s.reconciliationScore * 100).toFixed(0)}%`} />
       </div>
+
+      <SavingsCard months={savings} />
 
       <Suspense fallback={<DashboardDeferredSkeleton />}>
         <DashboardDeferred month={month} />

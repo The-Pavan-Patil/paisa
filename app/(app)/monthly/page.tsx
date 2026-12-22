@@ -2,6 +2,7 @@ import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
 import { loadHoldingRows } from "@/lib/queries/holdings";
 import { loadMonthPayments } from "@/lib/queries/savedPayments";
+import { loadSavings } from "@/lib/queries/savings";
 import { monthKeySchema } from "@/lib/validation/schemas";
 import { monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,9 +15,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import Link from "next/link";
 import { LedgerForm } from "@/components/month/LedgerForm";
 import { StatementPayments } from "@/components/month/StatementPayments";
+import { MonthSavings } from "@/components/savings/MonthSavings";
 import { MonthlyBankImportButton } from "@/components/import/MonthlyBankImportButton";
 import { submitCreditForm, submitExpenseForm, submitSalaryForm } from "@/app/actions/ledger";
 import { formatPaise } from "@/lib/money";
+import { signedText } from "@/lib/domain/savings";
 import { formatDateTime } from "@/lib/time";
 
 /** Three tabs only fit on a phone with less space around their names. */
@@ -33,12 +36,14 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
   }
   const supabase = await getSupabaseServer();
 
-  const [bundle, payments, holdings] = await Promise.all([
+  const [bundle, payments, holdings, savings] = await Promise.all([
     loadMonthSummaryBundle(supabase, { userId: user.id, month }),
     loadMonthPayments(supabase, user.id, month),
     loadHoldingRows(supabase, user.id),
+    loadSavings(supabase),
   ]);
   const s = bundle.summary;
+  const monthSavings = savings.find((m) => m.month === month);
 
   return (
     <div className="space-y-4">
@@ -78,9 +83,16 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
             </div>
           </div>
           <div>
-            <div className="text-xs font-medium text-zinc-600">Remaining (computed)</div>
-            <div className="text-sm font-semibold">{formatPaise(s.remainingBalancePaise)}</div>
+            <div className="text-xs font-medium text-zinc-600">
+              {monthSavings?.inProgress ? "Left over so far" : "Left over this month"}
+            </div>
+            <div className={`text-sm font-semibold ${s.remainingBalancePaise < 0 ? "text-red-700" : ""}`}>
+              {signedText(s.remainingBalancePaise)}
+            </div>
           </div>
+        </div>
+        <div className="mt-2 border-t border-zinc-100 pt-2">
+          <MonthSavings savings={monthSavings} first={savings[0]?.month ?? null} />
         </div>
       </div>
 
