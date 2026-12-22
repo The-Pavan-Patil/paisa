@@ -700,6 +700,10 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      close_month: {
+        Args: { p_month: string };
+        Returns: { carry_forward_id: string; destination_month: string; amount_paise: number }[];
+      };
       investment_totals_by_kind: {
         Args: { p_user_id: string };
         Returns: { kind: InvestmentKind; total_paise: number }[];
