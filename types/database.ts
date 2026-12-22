@@ -746,7 +746,6 @@ export interface Database {
             }
           | { status: "category_needed"; ids: string[] }
           | { status: "holding_needed"; ids: string[] }
-          | { status: "month_closed"; months: string[] }
           | { status: "rows_not_found"; ids: string[] };
       };
       save_import_review: {
@@ -769,9 +768,8 @@ export interface Database {
           p_mode?: PayeeMode | null;
         };
         Returns:
-          | { status: "corrected"; changed: number; closed_others: number; remembered: boolean }
+          | { status: "corrected"; changed: number; remembered: boolean }
           | { status: "not_found" }
-          | { status: "month_closed"; months: string[] }
           | { status: "category_needed" }
           | { status: "holding_needed" };
       };
@@ -788,16 +786,14 @@ export interface Database {
         Returns:
           | { status: "done"; removed: number }
           | { status: "nothing_to_undo" }
-          | { status: "too_late" }
-          | { status: "month_closed"; months: string[] };
+          | { status: "too_late" };
       };
       delete_statement_import_batch: {
         Args: { p_batch_id: string };
         Returns:
           | { status: "done"; removed: number }
           | { status: "nothing_to_undo" }
-          | { status: "too_late" }
-          | { status: "month_closed"; months: string[] };
+          | { status: "too_late" };
       };
     };
     Enums: {

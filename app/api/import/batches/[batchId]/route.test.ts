@@ -53,7 +53,6 @@ beforeEach(() => {
   Object.assign(fake.tables, {
     profiles: [{ id: "u1", employer_name: null, default_salary_paise: null }],
     import_batches: [{ id: BATCH, user_id: "u1" }],
-    month_locks: [{ user_id: "u1", month: "2026-10-01" }],
     categories: ["Food", "Travel", "loan emi"].map((name, i) => ({ id: `c${i}`, user_id: "u1", name, is_expense: true })),
     holdings: [
       { id: FUND, user_id: "u1", type: "fund", name: "Example Flexi", sip_amount_paise: null },
@@ -92,9 +91,9 @@ describe("GET /api/import/batches/[batchId]", () => {
     expect(shownIds).toEqual([...many].sort((a, b) => (a.txn_date + a.id < b.txn_date + b.id ? -1 : 1)).map((r) => r.id));
   });
 
-  it("returns the owner's own categories and holdings, and the closed months", async () => {
+  it("returns the owner's own categories and holdings, and no closed months", async () => {
     const { json } = await get();
-    expect(json.closedMonths).toEqual(["2026-10"]);
+    expect(json).not.toHaveProperty("closedMonths");
     expect(json.categories).toHaveLength(3);
     expect(json.holdings).toEqual([fake.tables.holdings![0]]);
   });
@@ -208,7 +207,7 @@ describe("GET /api/import/batches/[batchId]", () => {
     });
   });
 
-  it.each(["import_batches", "imported_transactions", "monthly_salary", "holdings", "categories", "month_locks"])(
+  it.each(["import_batches", "imported_transactions", "monthly_salary", "holdings", "categories"])(
     "answers 500 when %s cannot be read",
     async (table) => {
       fake.failing.add(table);

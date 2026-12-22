@@ -68,7 +68,7 @@ export function ImportReviewRow({
   const category = state ? state.category : row.resolved_category_name;
   const holdingId = state ? state.holdingId : row.holding_id;
   const detail = category ?? holdings.find((h) => h.id === holdingId)?.name;
-  const accessText = rowAccessText(access, row.txn_date);
+  const accessText = rowAccessText(access);
   const asSorted = state !== null && row.sorted !== null && isAsSorted({ state, sorted: row.sorted });
   const byAi = state === null ? isSortedByAi(row.staging_meta) : asSorted && row.sorted?.by === "ai";
   const decided = state?.chosen ? { mode: row.mode, state } : null;

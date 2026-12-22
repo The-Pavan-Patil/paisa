@@ -2,9 +2,8 @@ import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
 import { loadHoldingRows } from "@/lib/queries/holdings";
 import { loadMonthPayments } from "@/lib/queries/savedPayments";
-import { loadClosedMonths } from "@/lib/domain/monthLock";
 import { monthKeySchema } from "@/lib/validation/schemas";
-import { formatMonthLabel, monthKeyFromDate } from "@/lib/month";
+import { monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -14,15 +13,9 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import Link from "next/link";
 import { LedgerForm } from "@/components/month/LedgerForm";
-import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
 import { StatementPayments } from "@/components/month/StatementPayments";
 import { MonthlyBankImportButton } from "@/components/import/MonthlyBankImportButton";
-import {
-  submitCloseMonthForm,
-  submitCreditForm,
-  submitExpenseForm,
-  submitSalaryForm,
-} from "@/app/actions/ledger";
+import { submitCreditForm, submitExpenseForm, submitSalaryForm } from "@/app/actions/ledger";
 import { formatPaise } from "@/lib/money";
 import { formatDateTime } from "@/lib/time";
 
@@ -40,14 +33,12 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
   }
   const supabase = await getSupabaseServer();
 
-  const [bundle, closedMonths, payments, holdings] = await Promise.all([
+  const [bundle, payments, holdings] = await Promise.all([
     loadMonthSummaryBundle(supabase, { userId: user.id, month }),
-    loadClosedMonths(supabase, user.id),
     loadMonthPayments(supabase, user.id, month),
     loadHoldingRows(supabase, user.id),
   ]);
   const s = bundle.summary;
-  const closed = closedMonths.includes(month);
 
   return (
     <div className="space-y-4">
@@ -102,42 +93,31 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         </Link>
       </div>
 
-      {closed ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{formatMonthLabel(month)} is closed.</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ReopenMonthPanel key={month} closedMonths={closedMonths} initialMonth={month} />
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>Salary & credits</CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-2">
-            <LedgerForm action={submitSalaryForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-              <input type="hidden" name="month" value={month} />
-              <div className="text-xs font-medium">Set salary (INR)</div>
-              <Input name="rupees" type="number" step="0.01" placeholder="e.g. 85000" aria-label="Salary (INR)" required />
-              <SubmitButton size="sm" pendingLabel="Saving…">
-                Save salary
-              </SubmitButton>
-            </LedgerForm>
+      <Card>
+        <CardHeader>
+          <CardTitle>Salary & credits</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4 md:grid-cols-2">
+          <LedgerForm action={submitSalaryForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+            <input type="hidden" name="month" value={month} />
+            <div className="text-xs font-medium">Set salary (INR)</div>
+            <Input name="rupees" type="number" step="0.01" placeholder="e.g. 85000" aria-label="Salary (INR)" required />
+            <SubmitButton size="sm" pendingLabel="Saving…">
+              Save salary
+            </SubmitButton>
+          </LedgerForm>
 
-            <LedgerForm action={submitCreditForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-              <input type="hidden" name="month" value={month} />
-              <div className="text-xs font-medium">Add credit (INR)</div>
-              <Input name="rupees" type="number" step="0.01" aria-label="Credit amount (INR)" required />
-              <Input name="description" placeholder="Bonus, reimbursement…" aria-label="Credit description" />
-              <SubmitButton size="sm" variant="outline" pendingLabel="Adding…">
-                Add credit
-              </SubmitButton>
-            </LedgerForm>
-          </CardContent>
-        </Card>
-      )}
+          <LedgerForm action={submitCreditForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+            <input type="hidden" name="month" value={month} />
+            <div className="text-xs font-medium">Add credit (INR)</div>
+            <Input name="rupees" type="number" step="0.01" aria-label="Credit amount (INR)" required />
+            <Input name="description" placeholder="Bonus, reimbursement…" aria-label="Credit description" />
+            <SubmitButton size="sm" variant="outline" pendingLabel="Adding…">
+              Add credit
+            </SubmitButton>
+          </LedgerForm>
+        </CardContent>
+      </Card>
 
       <Tabs defaultValue="investments">
         <TabsList className="w-full sm:w-auto">
@@ -183,34 +163,32 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         </TabsContent>
 
         <TabsContent value="expenses" className="space-y-3">
-          {closed ? null : (
-            <LedgerForm action={submitExpenseForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
-              <input type="hidden" name="month" value={month} />
-              <div className="grid gap-2 md:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="expense-amount">Amount (INR)</Label>
-                  <Input id="expense-amount" name="rupees" type="number" step="0.01" required />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="expense-category">Category</Label>
-                  <select id="expense-category" name="categoryId" className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm" required>
-                    {bundle.categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1 md:col-span-2">
-                  <Label htmlFor="expense-merchant">Merchant</Label>
-                  <Input id="expense-merchant" name="merchant" placeholder="Optional" />
-                </div>
+          <LedgerForm action={submitExpenseForm} className="space-y-2 rounded-md border border-zinc-200 p-3">
+            <input type="hidden" name="month" value={month} />
+            <div className="grid gap-2 md:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="expense-amount">Amount (INR)</Label>
+                <Input id="expense-amount" name="rupees" type="number" step="0.01" required />
               </div>
-              <SubmitButton size="sm" pendingLabel="Adding…">
-                Add expense
-              </SubmitButton>
-            </LedgerForm>
-          )}
+              <div className="space-y-1">
+                <Label htmlFor="expense-category">Category</Label>
+                <select id="expense-category" name="categoryId" className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm shadow-sm" required>
+                  {bundle.categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1 md:col-span-2">
+                <Label htmlFor="expense-merchant">Merchant</Label>
+                <Input id="expense-merchant" name="merchant" placeholder="Optional" />
+              </div>
+            </div>
+            <SubmitButton size="sm" pendingLabel="Adding…">
+              Add expense
+            </SubmitButton>
+          </LedgerForm>
 
           <Table>
             <TableHeader>
@@ -242,27 +220,9 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
             payments={payments}
             categories={bundle.categories}
             holdings={holdings}
-            closed={closed}
           />
         </TabsContent>
       </Tabs>
-
-      {closed ? null : (
-        <Card>
-          <CardHeader>
-            <CardTitle>Month close</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 text-xs text-zinc-600">
-            <p>Closing generates carry-forward into the next month and locks this month.</p>
-            <LedgerForm action={submitCloseMonthForm}>
-              <input type="hidden" name="month" value={month} />
-              <SubmitButton variant="outline" size="sm" pendingLabel="Closing…">
-                Close month
-              </SubmitButton>
-            </LedgerForm>
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }

@@ -17,7 +17,6 @@ export type MonthBundleInvestment = Pick<
   Tables["investment_entries"]["Row"],
   "id" | "kind" | "amount_paise" | "source" | "updated_at"
 >;
-export type MonthBundleCarryIn = Pick<Tables["carry_forward_entries"]["Row"], "amount_paise"> | null;
 export type MonthBundleCategory = Pick<Tables["categories"]["Row"], "id" | "name" | "is_expense">;
 
 export type MonthSummaryBundle = {
@@ -27,7 +26,6 @@ export type MonthSummaryBundle = {
   credits: MonthBundleCredit[];
   expenses: MonthBundleExpense[];
   investments: MonthBundleInvestment[];
-  carryIn: MonthBundleCarryIn;
   categories: MonthBundleCategory[];
   summary: ReturnType<typeof computeMonthSummaryFromRows> & { reconciliationScore: number };
 };
@@ -65,7 +63,7 @@ export async function loadMonthSummaryBundle(supabase: DbClient, params: { userI
   const monthDate = toPgMonthDate(params.month);
   const { from: txnFrom, toExclusive: txnToExclusive } = monthTxnDateRange(params.month);
 
-  const [salaryRes, creditsRes, expensesRes, investmentsRes, carryInRes, categoriesRes, pendingSum] =
+  const [salaryRes, creditsRes, expensesRes, investmentsRes, categoriesRes, pendingSum] =
     await Promise.all([
       supabase.from("monthly_salary").select("amount_paise").eq("user_id", params.userId).eq("month", monthDate).maybeSingle(),
       supabase.from("additional_credit_entries").select("amount_paise").eq("user_id", params.userId).eq("month", monthDate),
@@ -79,12 +77,6 @@ export async function loadMonthSummaryBundle(supabase: DbClient, params: { userI
         .select("id, kind, amount_paise, source, updated_at")
         .eq("user_id", params.userId)
         .eq("month", monthDate),
-      supabase
-        .from("carry_forward_entries")
-        .select("amount_paise")
-        .eq("user_id", params.userId)
-        .eq("destination_month", monthDate)
-        .maybeSingle(),
       supabase.from("categories").select("id, name, is_expense").eq("user_id", params.userId).order("name"),
       pendingDebitSumPaise(supabase, { userId: params.userId, from: txnFrom, toExclusive: txnToExclusive }),
     ]);
@@ -92,7 +84,6 @@ export async function loadMonthSummaryBundle(supabase: DbClient, params: { userI
   const summary = computeMonthSummaryFromRows({
     salary: salaryRes.data?.amount_paise ?? 0,
     credits: creditsRes.data?.map((c) => c.amount_paise) ?? [],
-    carryIn: carryInRes.data?.amount_paise ?? 0,
     investments: investmentsRes.data?.map((i) => i.amount_paise) ?? [],
     expenses: expensesRes.data?.map((e) => e.amount_paise) ?? [],
   });
@@ -111,7 +102,6 @@ export async function loadMonthSummaryBundle(supabase: DbClient, params: { userI
     credits: (creditsRes.data ?? []) as MonthBundleCredit[],
     expenses: (expensesRes.data ?? []) as MonthBundleExpense[],
     investments: (investmentsRes.data ?? []) as MonthBundleInvestment[],
-    carryIn: carryInRes.data as MonthBundleCarryIn,
     categories: (categoriesRes.data ?? []) as MonthBundleCategory[],
     summary: {
       ...summary,

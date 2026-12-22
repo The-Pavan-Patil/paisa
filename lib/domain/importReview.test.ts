@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Sorted } from "@/lib/sorting/sortRows";
 import { canDelete, canUndo, reviewGroup, rowAccess, rowAccessText } from "./importReview";
 
-const row = (review_status: string, txn_date = "2026-11-05") => ({ review_status, txn_date });
+const row = (review_status: string) => ({ review_status });
 
 describe("rowAccess", () => {
   it.each([
@@ -11,26 +11,17 @@ describe("rowAccess", () => {
     ["skipped", "left_out"],
     ["ignored", "left_out"],
     ["duplicate", "repeat"],
-  ])("%s is %s in an open month", (status, access) => {
-    expect(rowAccess(row(status), ["2026-10"])).toBe(access);
-  });
-
-  it("closes a waiting row whose month is closed", () => {
-    expect(rowAccess(row("pending", "2026-10-31"), ["2026-10"])).toBe("month_closed");
-  });
-
-  it("still says saved when the month was closed afterwards", () => {
-    expect(rowAccess(row("imported", "2026-10-31"), ["2026-10"])).toBe("saved");
+  ])("%s is %s", (status, access) => {
+    expect(rowAccess(row(status))).toBe(access);
   });
 });
 
 describe("rowAccessText", () => {
   it("says why a row cannot be changed", () => {
-    expect(rowAccessText("editable", "2026-10-31")).toBeNull();
-    expect(rowAccessText("saved", "2026-10-31")).toBe("Saved");
-    expect(rowAccessText("left_out", "2026-10-31")).toBe("Left out");
-    expect(rowAccessText("repeat", "2026-10-31")).toBe("Already imported");
-    expect(rowAccessText("month_closed", "2026-10-31")).toBe("October 2026 is closed");
+    expect(rowAccessText("editable")).toBeNull();
+    expect(rowAccessText("saved")).toBe("Saved");
+    expect(rowAccessText("left_out")).toBe("Left out");
+    expect(rowAccessText("repeat")).toBe("Already imported");
   });
 });
 

@@ -14,7 +14,7 @@ beforeEach(() => {
   fake.reset();
   Object.assign(fake.tables, {
     monthly_salary: [], additional_credit_entries: [], expense_entries: [], investment_entries: [],
-    carry_forward_entries: [], categories: [], imported_transactions: [],
+    categories: [], imported_transactions: [],
   });
 });
 

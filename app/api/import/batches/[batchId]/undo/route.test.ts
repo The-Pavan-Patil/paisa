@@ -54,16 +54,6 @@ describe.each([
     expect(stubs.revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("names the closed month", async () => {
-    const { status, json } = await act({ status: "month_closed", months: ["2026-10"] });
-    expect(status).toBe(409);
-    expect(json.error).toEqual({
-      code: "month_closed",
-      message: "October 2026 is closed. Reopen it to make changes.",
-      details: { months: ["2026-10"] },
-    });
-  });
-
   it("reports a database error in the envelope", async () => {
     const { status, json } = await act(null, { message: "connection lost" });
     expect(status).toBe(500);

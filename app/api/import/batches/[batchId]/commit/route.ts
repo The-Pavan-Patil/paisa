@@ -1,5 +1,4 @@
 import { createClient } from "@/lib/supabase/server";
-import { closedMonthMessage } from "@/lib/domain/monthLock";
 import { commitStatementImportBatch, type CommitOutcome } from "@/lib/domain/statementImportCommit";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -19,11 +18,6 @@ function refusal(outcome: Exclude<CommitOutcome, { status: "saved" }>) {
   switch (outcome.status) {
     case "salary_choice_needed":
       return apiError("Choose which salary to keep.", 409, { code, details: { rows: outcome.rows } });
-    case "month_closed":
-      return apiError(outcome.months.map(closedMonthMessage).join(" "), 409, {
-        code,
-        details: { months: outcome.months },
-      });
     case "category_needed":
       return badRequest("Choose a category for each expense.", { code, details: { ids: outcome.ids } });
     case "holding_needed":

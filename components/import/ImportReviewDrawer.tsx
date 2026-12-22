@@ -55,7 +55,6 @@ type Review = {
   transactions: TxRow[];
   categories: CategoryRow[];
   holdings: HoldingRow[];
-  closedMonths: string[];
   /** `ready` is false without a key. `newPayees` are the ones AI can still be asked about. */
   ai: { on: boolean; ready: boolean; newPayees: number };
 };
@@ -83,7 +82,7 @@ const stateIn = (edits: SheetState["edits"], t: TxRow) => t.sorted && (edits[t.i
 function editableRows({ review, edits }: SheetState): ReviewRow[] {
   return (review?.transactions ?? []).flatMap((t) => {
     const state = stateIn(edits, t);
-    if (!t.sorted || !state || rowAccess(t, review?.closedMonths ?? []) !== "editable") return [];
+    if (!t.sorted || !state || rowAccess(t) !== "editable") return [];
     const { id, direction, payeeKey, mode, group, sorted } = t;
     return [{ id, direction, payeeKey, mode, group, sorted, state }];
   });
@@ -302,7 +301,7 @@ function ReviewSheet({ batchId, onClose, onCommitted }: ReviewProps) {
 
   const txs = review?.transactions ?? [];
   const holdings = review?.holdings ?? [];
-  const accessOf = (t: TxRow) => rowAccess(t, review?.closedMonths ?? []);
+  const accessOf = (t: TxRow) => rowAccess(t);
   const stateOf = (t: TxRow) => stateIn(edits, t);
   const editable = editableRows(sheet);
   const ticked = editable.filter((r) => r.state.checked);

@@ -28,7 +28,6 @@ export default async function DashboardPage() {
       <div className="grid gap-3 md:grid-cols-3">
         <Metric title="Fixed salary" value={formatPaise(s.salaryPaise)} />
         <Metric title="Additional credits" value={formatPaise(s.additionalCreditsPaise)} />
-        <Metric title="Carry forward in" value={formatPaise(s.carryForwardInPaise)} />
         <Metric title="Total available" value={formatPaise(s.totalAvailablePaise)} />
         <Metric title="Total invested" value={formatPaise(s.investmentsPaise)} />
         <Metric title="Total spent" value={formatPaise(s.expensesPaise)} />

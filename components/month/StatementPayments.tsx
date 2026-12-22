@@ -21,8 +21,7 @@ export function StatementPayments({
   payments,
   categories,
   holdings,
-  closed,
-}: Choices & { payments: SavedPayment[]; closed: boolean }) {
+}: Choices & { payments: SavedPayment[] }) {
   const { listRef, keepPlace } = useKeepPlace<HTMLUListElement>(payments);
   const [onlyAi, setOnlyAi] = useState(false);
   const byAi = payments.filter((p) => p.byAi);
@@ -59,7 +58,6 @@ export function StatementPayments({
             payment={p}
             categories={categories}
             holdings={holdings}
-            closed={closed}
             onCorrected={() => keepPlace(i)}
           />
         ))}
@@ -72,9 +70,8 @@ function PaymentRow({
   payment,
   categories,
   holdings,
-  closed,
   onCorrected,
-}: Choices & { payment: SavedPayment; closed: boolean; onCorrected: () => void }) {
+}: Choices & { payment: SavedPayment; onCorrected: () => void }) {
   const router = useRouter();
   const formId = useId();
   const changeButton = useRef<HTMLButtonElement>(null);
@@ -101,20 +98,18 @@ function PaymentRow({
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-zinc-600">
           <span>{sortedAsText(payment.type, detail)}</span>
           {payment.byAi ? <AiBadge /> : null}
-          {closed ? null : (
-            <button
-              ref={changeButton}
-              type="button"
-              data-place
-              className="rounded-sm underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
-              aria-label={`Change ${payment.name}, ${formatPaise(payment.amountPaise)}`}
-              aria-expanded={changing}
-              aria-controls={formId}
-              onClick={() => setChanging(!changing)}
-            >
-              Change
-            </button>
-          )}
+          <button
+            ref={changeButton}
+            type="button"
+            data-place
+            className="rounded-sm underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            aria-label={`Change ${payment.name}, ${formatPaise(payment.amountPaise)}`}
+            aria-expanded={changing}
+            aria-controls={formId}
+            onClick={() => setChanging(!changing)}
+          >
+            Change
+          </button>
         </div>
       </div>
       <div id={formId} hidden={!changing}>

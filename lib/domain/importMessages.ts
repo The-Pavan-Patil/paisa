@@ -151,22 +151,14 @@ function paymentsText(n: number, other = ""): string {
 }
 
 /** Next to the tick that changes the payee's other payments too, or null when there are none. */
-export function alsoChangeText(others: { open: number; closed: number }): string | null {
-  const inClosed =
-    others.closed === 1
-      ? "is in a closed month and stays as it is."
-      : "are in closed months and stay as they are.";
-  if (!others.open) return others.closed ? `${paymentsText(others.closed, "other ")} ${inClosed}` : null;
-  const offer = `Also change ${paymentsText(others.open, "other ")}`;
-  return others.closed ? `${offer}. ${others.closed} more ${inClosed}` : offer;
+export function alsoChangeText(others: number): string | null {
+  return others ? `Also change ${paymentsText(others, "other ")}` : null;
 }
 
 /** Shown after a correction. */
-export function correctionResultText(r: { changed: number; closedOthers: number; remembered: boolean }): string {
-  if (!r.changed && !r.closedOthers) return r.remembered ? "Remembered for next time." : "Nothing to change.";
-  const changed = `${paymentsText(r.changed)} changed.`;
-  if (!r.closedOthers) return changed;
-  return `${changed} ${r.closedOthers} in ${r.closedOthers === 1 ? "a closed month was" : "closed months were"} not.`;
+export function correctionResultText(r: { changed: number; remembered: boolean }): string {
+  if (!r.changed) return r.remembered ? "Remembered for next time." : "Nothing to change.";
+  return `${paymentsText(r.changed)} changed.`;
 }
 
 /** Asked on a salary row when the month's salary is set to another amount. */

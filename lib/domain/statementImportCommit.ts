@@ -1,4 +1,3 @@
-import { closedMonthFromError } from "@/lib/domain/monthLock";
 import type { DbClient } from "@/types/supabase";
 
 /** `extra_credit`: the row is not the salary. */
@@ -24,7 +23,6 @@ export type CommitOutcome =
     }
   | { status: "category_needed"; ids: string[] }
   | { status: "holding_needed"; ids: string[] }
-  | { status: "month_closed"; months: string[] }
   | { status: "rows_not_found"; ids: string[] };
 
 /**
@@ -42,9 +40,6 @@ export async function commitStatementImportBatch(
   });
 
   if (error || !data) {
-    // The month was closed between the function's own check and the write. The trigger refused it.
-    const closed = closedMonthFromError(error);
-    if (closed) return { status: "month_closed", months: [closed] };
     throw new Error(error?.message ?? "Save failed");
   }
 

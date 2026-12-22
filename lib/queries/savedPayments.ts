@@ -1,4 +1,3 @@
-import { loadClosedMonths } from "@/lib/domain/monthLock";
 import {
   payeeKeyOf,
   sortedTheSameWay,
@@ -152,26 +151,21 @@ export async function loadSavedPayment(supabase: DbClient, userId: string, id: s
 
 /**
  * The owner's other payments to the same payee that were sorted the same way, without those that a reversal or a
- * SIP sorted. Older rows have no payee stored, so it is always read from the bank's text. `closed` counts those
- * in closed months, and `allByAi` says whether the model sorted every one in `ids`.
+ * SIP sorted. Older rows have no payee stored, so it is always read from the bank's text. `allByAi` says whether
+ * the model sorted every one in `ids`.
  */
 export async function loadSameWay(
   supabase: DbClient,
   userId: string,
   payment: SavedPayment,
-): Promise<{ ids: string[]; closed: number; allByAi: boolean }> {
-  if (payment.payeeKey === null) return { ids: [], closed: 0, allByAi: false };
+): Promise<{ ids: string[]; allByAi: boolean }> {
+  if (payment.payeeKey === null) return { ids: [], allByAi: false };
 
-  const [rows, closedMonths] = await Promise.all([loadRows(supabase, userId), loadClosedMonths(supabase, userId)]);
+  const rows = await loadRows(supabase, userId);
   const samePayee = rows.filter((r) => r.id !== payment.id && payeeKeyOf(r) === payment.payeeKey);
   // They have one payee, so its mode is known already.
   const same = (await toPayments(supabase, userId, samePayee, () => payment.mode)).filter(
     (p) => p.mode !== null && sortedTheSameWay(p, payment),
   );
-  const open = same.filter((p) => !closedMonths.includes(p.month));
-  return {
-    ids: open.map((p) => p.id),
-    closed: same.length - open.length,
-    allByAi: open.length > 0 && open.every((p) => p.byAi),
-  };
+  return { ids: same.map((p) => p.id), allByAi: same.length > 0 && same.every((p) => p.byAi) };
 }

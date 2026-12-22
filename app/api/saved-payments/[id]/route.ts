@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { closedMonthFromError, closedMonthMessage } from "@/lib/domain/monthLock";
 import { correctionSchema, type SavedPayment } from "@/lib/domain/savedPayments";
-import { apiError, badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
+import { badRequest, notFound, serverError, unauthorized } from "@/lib/http/error";
 import { revalidateImportPages } from "@/lib/http/revalidate";
 import { loadSameWay, loadSavedPayment } from "@/lib/queries/savedPayments";
 import { createClient } from "@/lib/supabase/server";
@@ -13,8 +12,6 @@ type Context = { params: Promise<{ id: string }> };
 const idSchema = z.string().uuid();
 
 const gone = () => notFound("This payment is no longer saved. Reload the page.");
-const closed = (months: string[]) =>
-  apiError(months.map(closedMonthMessage).join(" "), 409, { code: "month_closed", details: { months } });
 const lookupFailed = (e: unknown) =>
   serverError(e instanceof Error ? e.message : "Could not load this payment", { code: "lookup_failed" });
 
@@ -83,26 +80,18 @@ export async function POST(req: Request, ctx: Context) {
     p_mode: remember ? mode : null,
   });
   if (error || !data) {
-    // The month was closed between the function's own check and the write. The trigger refused it.
-    const month = closedMonthFromError(error);
-    return month ? closed([month]) : serverError(error?.message ?? "Correction failed", { code: "correction_failed" });
+    return serverError(error?.message ?? "Correction failed", { code: "correction_failed" });
   }
 
   switch (data.status) {
     case "not_found":
       return gone();
-    case "month_closed":
-      return closed(data.months);
     case "category_needed":
       return badRequest("Choose a category.", { code: data.status });
     case "holding_needed":
       return badRequest("Choose a holding.", { code: data.status });
     case "corrected":
       revalidateImportPages();
-      return NextResponse.json({
-        changed: data.changed,
-        closedOthers: data.closed_others,
-        remembered: data.remembered,
-      });
+      return NextResponse.json({ changed: data.changed, remembered: data.remembered });
   }
 }
