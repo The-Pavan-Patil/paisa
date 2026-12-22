@@ -1,6 +1,7 @@
 import { getSessionUser, getSupabaseServer } from "@/lib/auth/session";
 import { loadAnalyticsOverview } from "@/lib/queries/analyticsOverview";
 import { DashboardCharts } from "@/components/dashboard-charts";
+import { formatPaise } from "@/lib/money";
 
 export async function AnalyticsDeferred({ endMonth }: { endMonth: string }) {
   const user = await getSessionUser();
@@ -33,12 +34,12 @@ export async function AnalyticsDeferred({ endMonth }: { endMonth: string }) {
     <>
       <div className="grid gap-3 md:grid-cols-3">
         <div className="rounded-md border border-zinc-200 bg-white p-3 text-xs">
-          <div className="font-medium text-zinc-700">Manual expenses (paise)</div>
-          <div className="mt-1 text-sm font-semibold">{manual}</div>
+          <div className="font-medium text-zinc-700">Manual expenses</div>
+          <div className="mt-1 text-sm font-semibold">{formatPaise(manual)}</div>
         </div>
         <div className="rounded-md border border-zinc-200 bg-white p-3 text-xs">
-          <div className="font-medium text-zinc-700">Imported expenses (paise)</div>
-          <div className="mt-1 text-sm font-semibold">{imported}</div>
+          <div className="font-medium text-zinc-700">Imported expenses</div>
+          <div className="mt-1 text-sm font-semibold">{formatPaise(imported)}</div>
         </div>
         <div className="rounded-md border border-zinc-200 bg-white p-3 text-xs">
           <div className="font-medium text-zinc-700">Manual vs import ratio</div>

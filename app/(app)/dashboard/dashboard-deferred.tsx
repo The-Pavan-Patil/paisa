@@ -4,10 +4,7 @@ import { loadInvestmentKindTotalsInr } from "@/lib/queries/investmentAggregates"
 import { DashboardCharts } from "@/components/dashboard-charts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-
-function formatInrFromPaise(paise: number) {
-  return (paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
-}
+import { formatPaise } from "@/lib/money";
 
 export async function DashboardDeferred({ month }: { month: string }) {
   const user = await getSessionUser();
@@ -76,7 +73,7 @@ export async function DashboardDeferred({ month }: { month: string }) {
           ) : (
             categoryDonut.map((c) => (
               <Badge key={c.name} variant="muted">
-                {c.name}: {formatInrFromPaise(c.amount_paise)}
+                {c.name}: {formatPaise(c.amount_paise)}
               </Badge>
             ))
           )}
