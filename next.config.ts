@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
         headers: securityHeaders({
           supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL?.trim(),
           development: process.env.NODE_ENV === "development",
+          preview: process.env.VERCEL_ENV === "preview",
         }),
       },
     ];

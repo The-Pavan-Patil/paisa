@@ -1,13 +1,14 @@
 "use client";
 
-import { useActionState, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useActionState, type ReactNode } from "react";
 import type { FormResult } from "@/app/actions/ledger";
 import { InlineAlert } from "@/components/feedback/inline-alert";
+import { useKeepTypedValues } from "@/components/forms/useKeepTypedValues";
 
 /**
  * A form on the Monthly page. Shows why a save was refused, under its button.
- * React clears the fields after every submit; when the save was refused they are put back, so the owner fixes one
- * field instead of typing them all again.
+ * When the save was refused the fields keep what was typed. The server action is the form's own action, not wrapped
+ * in a closure, so the form also works before hydration and without JavaScript.
  */
 export function LedgerForm({
   action,
@@ -18,28 +19,11 @@ export function LedgerForm({
   className?: string;
   children: ReactNode;
 }) {
-  const formRef = useRef<HTMLFormElement>(null);
-  const sent = useRef<FormData | null>(null);
-  const [result, submit] = useActionState(async (previous: FormResult, formData: FormData) => {
-    sent.current = formData;
-    return action(previous, formData);
-  }, { error: null });
-
-  // The reset runs while the result is committed, before layout effects.
-  useLayoutEffect(() => {
-    const form = formRef.current;
-    const values = sent.current;
-    sent.current = null;
-    if (!result.error || !form || !values) return;
-    for (const element of Array.from(form.elements)) {
-      if (!(element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement)) continue;
-      const value = element.name ? values.get(element.name) : null;
-      if (typeof value === "string" && element.type !== "hidden") element.value = value;
-    }
-  }, [result]);
+  const [result, submit] = useActionState(action, { error: null });
+  const { formRef, onSubmit } = useKeepTypedValues(result, Boolean(result.error));
 
   return (
-    <form ref={formRef} action={submit} className={className}>
+    <form ref={formRef} action={submit} onSubmit={onSubmit} className={className}>
       {children}
       {result.error ? <InlineAlert variant="error">{result.error}</InlineAlert> : null}
     </form>
