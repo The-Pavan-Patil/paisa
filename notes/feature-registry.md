@@ -6,7 +6,8 @@
 | Core schema + RLS | Data model | Done | bootstrap | `supabase/migrations/*` | — | Local Supabase required for live RLS |
 | Month summary calculations | Calculation rules | Done | bootstrap | `lib/calculations/*` | `lib/calculations/*.test.ts` | Savings rate definition locked in decision-log |
 | Dashboard + Monthly Entry | Pages | Done | bootstrap | `app/dashboard/*`, `app/monthly/*` | API route tests | — |
-| Month close / reopen / locks | Carry-forward, Settings | Done | bootstrap | `lib/domain/month.ts`, `app/api/months/*` | `month.test.ts` | Reopen edge cases with portfolio |
+| Month close / reopen / locks | — | Retired 2026-12-22 (cut by the owner) | — | dropped in `20261222120000_drop_month_close.sql` | — | — |
+| Savings carried over | Savings carried over | Done | savings-carry-over | `20261222130000_savings_by_month.sql`, `lib/queries/savings.ts`, `components/savings/*` | `tests/db/savings.dbtest.ts`, `lib/queries/savings.test.ts`, `lib/domain/savings.test.ts` | Live data not checked until rollout |
 | Import staging + review API | Imports | Done | bootstrap | `app/api/imports/*`, `lib/domain/imports.ts` | `imports.test.ts` | Setu live API not exercised in CI |
 | Setu adapter stub | Imports | Done | bootstrap | `lib/integrations/setu/*` | — | Replace stub with real OAuth/consent |
 | Portfolio refresh + pricing stubs | APIs, Phase 4 | Done | bootstrap | `lib/integrations/mfapi.ts`, `goldapi.ts`, `app/api/portfolio/*` | `pricing.test.ts` | External APIs need keys in prod |
