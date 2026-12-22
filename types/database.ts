@@ -268,60 +268,6 @@ export interface Database {
         };
         Relationships: [];
       };
-      carry_forward_entries: {
-        Row: {
-          id: string;
-          user_id: string;
-          origin_month: string;
-          destination_month: string;
-          amount_paise: number;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          user_id: string;
-          origin_month: string;
-          destination_month: string;
-          amount_paise: number;
-          created_at?: string;
-        };
-        Update: {
-          id?: string;
-          user_id?: string;
-          origin_month?: string;
-          destination_month?: string;
-          amount_paise?: number;
-          created_at?: string;
-        };
-        Relationships: [];
-      };
-      month_locks: {
-        Row: {
-          id: string;
-          user_id: string;
-          month: string;
-          locked_at: string;
-          locked_by: string | null;
-          reason: string | null;
-        };
-        Insert: {
-          id?: string;
-          user_id: string;
-          month: string;
-          locked_at?: string;
-          locked_by?: string | null;
-          reason?: string | null;
-        };
-        Update: {
-          id?: string;
-          user_id?: string;
-          month?: string;
-          locked_at?: string;
-          locked_by?: string | null;
-          reason?: string | null;
-        };
-        Relationships: [];
-      };
       audit_events: {
         Row: {
           id: string;
@@ -700,17 +646,9 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
-      close_month: {
-        Args: { p_month: string };
-        Returns: { carry_forward_id: string; destination_month: string; amount_paise: number }[];
-      };
       investment_totals_by_kind: {
         Args: { p_user_id: string };
         Returns: { kind: InvestmentKind; total_paise: number }[];
-      };
-      reopen_months_from: {
-        Args: { p_month: string };
-        Returns: string[];
       };
       sip_due: {
         Args: { p_day: number; p_date: string };

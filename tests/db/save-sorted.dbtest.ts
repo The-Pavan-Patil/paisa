@@ -152,11 +152,8 @@ describe("refusals", () => {
     ]);
     const holding = await addFund(db, user, { name: "Late Fund" });
     await setRows(user, batch_id, { resolved_category_name: null, holding_id: null });
-    await db.exec(user, `insert into public.month_locks (user_id, month) values ('${user}', '2026-12-01')`);
 
     const status = async () => (await save(db, user, batch_id)).status;
-    expect(await status()).toBe("month_closed");
-    await db.exec(user, `delete from public.month_locks where user_id = '${user}'`);
     expect(await status()).toBe("category_needed");
     await setRows(user, batch_id, { resolved_category_name: "Food" }, 20);
     expect(await status()).toBe("holding_needed");

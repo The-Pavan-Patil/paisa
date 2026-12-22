@@ -37,8 +37,6 @@ const statuses = async (user: string) =>
   );
 const age = (user: string, days: number) =>
   db.exec(user, `update public.import_batches set committed_at = now() - interval '${days} days' where committed_at is not null`);
-const close = (user: string, month: string) =>
-  db.exec(user, `insert into public.month_locks (user_id, month) values ('${user}', '${month}-01')`);
 
 describe("undo_statement_import_batch", () => {
   it("takes back everything a part-saved upload wrote", async () => {
@@ -249,27 +247,6 @@ describe("undo and delete", () => {
       expect((await ledger(db, user)).expenses).toHaveLength(1);
       await age(user, 6);
       expect(await act(user, batch_id)).toEqual({ status: "done", removed: 1 });
-    });
-
-    it(`${name} is refused when a month it would change is closed`, async () => {
-      const user = await db.createUser();
-      const { batch_id } = await stage(db, user, [shop("31/10/26", 100), shop("01/11/26", 200)]);
-      await save(db, user, batch_id);
-      const before = await ledger(db, user);
-      await close(user, "2026-10");
-      expect(await act(user, batch_id)).toEqual({ status: "month_closed", months: ["2026-10"] });
-      expect(await ledger(db, user)).toEqual(before);
-      expect(await statuses(user)).toEqual([{ review_status: "imported", rows: 2 }]);
-    });
-
-    it(`${name} ignores a closed month it would not change`, async () => {
-      const user = await db.createUser();
-      await setSalary(db, user, "2026-12", 85000);
-      const { batch_id } = await stage(db, user, [PAY]);
-      await save(db, user, batch_id); // only confirms the salary
-      await close(user, "2026-12");
-      expect(await act(user, batch_id)).toEqual({ status: "done", removed: 0 });
-      expect((await ledger(db, user)).salary).toHaveLength(1);
     });
   }
 });
