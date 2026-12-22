@@ -650,6 +650,27 @@ export interface Database {
         Args: { p_user_id: string };
         Returns: { kind: InvestmentKind; total_paise: number }[];
       };
+      savings_by_month: {
+        Args: { p_at?: string };
+        Returns: {
+          month: string;
+          money_in_paise: number;
+          money_out_paise: number;
+          leftover_paise: number;
+          savings_start_paise: number;
+          savings_end_paise: number;
+          in_progress: boolean;
+          starts_on: string | null;
+          has_statement: boolean;
+          bank_in_paise: number;
+          bank_out_paise: number;
+          own_transfers_paise: number;
+          left_out_paise: number;
+          waiting_paise: number;
+          manual_paise: number;
+          unaccounted_paise: number;
+        }[];
+      };
       sip_due: {
         Args: { p_day: number; p_date: string };
         Returns: string | null;

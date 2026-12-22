@@ -17,15 +17,19 @@ export type StageResult = {
 
 export const OPENING = 100_000;
 
+/** The statement's dates (DD/MM/YYYY) and the balance it opens with, in rupees. December 2026 by default. */
+export type Period = { from: string; to: string; opening: number };
+const DECEMBER_2026: Period = { from: "01/12/2026", to: "31/12/2026", opening: OPENING };
+
 /** The SQL that stages an invented statement, read by the real code. */
-export function stageSql(txns: FixtureTxn[]): string {
-  const file = buildHdfcWorkbook({ txns, opening: OPENING, from: "01/12/2026", to: "31/12/2026" });
+export function stageSql(txns: FixtureTxn[], period: Period = DECEMBER_2026): string {
+  const file = buildHdfcWorkbook({ txns, ...period });
   const parsed = parseHdfcXls(file);
   const batch = {
     source_filename: "statement.xls",
     statement_from: parsed.statementFrom,
     statement_to: parsed.statementTo,
-    opening_balance_paise: rupeesToPaise(OPENING),
+    opening_balance_paise: rupeesToPaise(period.opening),
     closing_balance_paise: null,
     statement_check: { status: "ok" },
   };
@@ -73,8 +77,13 @@ export async function addFund(
  * answer. Of the rest, an ACH debit is an investment, other debits are "Other" and credits are extra credit.
  * Every investment goes to a new fund, "Example Fund".
  */
-export async function stage(db: TestDb, userId: string, txns: FixtureTxn[]): Promise<StageResult> {
-  const [row] = await db.select<{ r: StageResult }>(userId, stageSql(txns));
+export async function stage(
+  db: TestDb,
+  userId: string,
+  txns: FixtureTxn[],
+  period?: Period,
+): Promise<StageResult> {
+  const [row] = await db.select<{ r: StageResult }>(userId, stageSql(txns, period));
   const { batch_id } = row!.r;
 
   const waiting = await db.select<Omit<SortableRow, "ownAccount">>(
