@@ -50,9 +50,12 @@ describe("ledger input schemas (audit H4)", () => {
       expect(r.success).toBe(true);
       if (r.success) expect(r.data.description).toBe("rent refund");
     });
-    it("rejects empty descriptions", () => {
-      expect(addCreditInputSchema.safeParse({ month: validMonth, rupees: 1000, description: "" }).success).toBe(false);
-      expect(addCreditInputSchema.safeParse({ month: validMonth, rupees: 1000, description: "   " }).success).toBe(false);
+    it("stores a blank description as null", () => {
+      for (const description of ["", "   ", undefined]) {
+        const r = addCreditInputSchema.safeParse({ month: validMonth, rupees: 1000, description });
+        expect(r.success).toBe(true);
+        if (r.success) expect(r.data.description).toBeNull();
+      }
     });
     it("rejects descriptions over 500 chars", () => {
       expect(
@@ -61,7 +64,46 @@ describe("ledger input schemas (audit H4)", () => {
     });
   });
 
+  describe("amount upper bound", () => {
+    it("accepts exactly 100 crore rupees and refuses more", () => {
+      expect(upsertSalaryInputSchema.safeParse({ month: validMonth, rupees: 1_000_000_000 }).success).toBe(true);
+      const r = upsertSalaryInputSchema.safeParse({ month: validMonth, rupees: 1_000_000_001 });
+      expect(r.success).toBe(false);
+      if (!r.success) expect(r.error.issues[0]?.message).toBe("Amount is too large");
+      expect(upsertSalaryInputSchema.safeParse({ month: validMonth, rupees: 1e30 }).success).toBe(false);
+    });
+    it("applies to credits and expenses too", () => {
+      expect(addCreditInputSchema.safeParse({ month: validMonth, rupees: 2e9, description: "x" }).success).toBe(false);
+      expect(
+        addExpenseInputSchema.safeParse({
+          month: validMonth,
+          rupees: 2e9,
+          merchant: "",
+          categoryId: "00000000-0000-0000-0000-000000000001",
+        }).success,
+      ).toBe(false);
+    });
+  });
+
   describe("addExpenseInputSchema", () => {
+    it("stores a blank merchant as null", () => {
+      for (const merchant of ["", "   ", undefined]) {
+        const r = addExpenseInputSchema.safeParse({
+          month: validMonth,
+          rupees: 200,
+          merchant,
+          categoryId: "00000000-0000-0000-0000-000000000001",
+        });
+        expect(r.success).toBe(true);
+        if (r.success) expect(r.data.merchant).toBeNull();
+      }
+    });
+    it("trims a merchant and keeps the 500 character cap", () => {
+      const base = { month: validMonth, rupees: 200, categoryId: "00000000-0000-0000-0000-000000000001" };
+      const ok = addExpenseInputSchema.safeParse({ ...base, merchant: "  Coffee  " });
+      expect(ok.success && ok.data.merchant).toBe("Coffee");
+      expect(addExpenseInputSchema.safeParse({ ...base, merchant: "x".repeat(501) }).success).toBe(false);
+    });
     it("requires a uuid categoryId", () => {
       expect(
         addExpenseInputSchema.safeParse({

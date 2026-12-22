@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { updateDefaultSalaryTemplate, updateEmployerName, updateUserName } from "@/app/actions/profile";
 import { ReopenMonthPanel } from "@/components/month/ReopenMonthPanel";
+import { SettingsForm } from "@/components/settings/SettingsForm";
 import { AiSortingSwitch } from "@/components/settings/AiSortingSwitch";
 import { Payees } from "@/components/settings/Payees";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
@@ -77,7 +78,7 @@ export default async function SettingsPage() {
           <CardTitle>Employer (import matching)</CardTitle>
         </CardHeader>
         <CardContent>
-          <form action={updateEmployerName} className="space-y-2 text-xs">
+          <SettingsForm action={updateEmployerName} className="space-y-2 text-xs">
             <div className="space-y-1">
               <Label htmlFor="employer">Employer name as it appears in bank narration</Label>
               <Input
@@ -91,7 +92,7 @@ export default async function SettingsPage() {
               Save employer
             </SubmitButton>
             <p className="text-xs text-zinc-500">Used to classify NEFT / IMPS / UPI credits as salary when the text matches.</p>
-          </form>
+          </SettingsForm>
         </CardContent>
       </Card>
 
@@ -110,7 +111,7 @@ export default async function SettingsPage() {
           <CardTitle>Salary defaults</CardTitle>
         </CardHeader>
         <CardContent>
-          <form action={updateDefaultSalaryTemplate} className="space-y-2 text-xs">
+          <SettingsForm action={updateDefaultSalaryTemplate} className="space-y-2 text-xs">
             <div className="space-y-1">
               <Label htmlFor="rupees">Default monthly salary (INR)</Label>
               <Input
@@ -118,15 +119,18 @@ export default async function SettingsPage() {
                 name="rupees"
                 type="number"
                 step="0.01"
+                min="0.01"
+                max="1000000000"
                 defaultValue={profile?.default_salary_paise ? profile.default_salary_paise / 100 : undefined}
-                required
               />
             </div>
             <SubmitButton size="sm" variant="outline" pendingLabel="Saving…">
               Save template
             </SubmitButton>
-            <p className="text-xs text-zinc-500">Prefill for future months can be wired to Monthly Entry.</p>
-          </form>
+            <p className="text-xs text-zinc-500">
+              Prefill for future months can be wired to Monthly Entry. Leave it empty to clear it.
+            </p>
+          </SettingsForm>
         </CardContent>
       </Card>
 

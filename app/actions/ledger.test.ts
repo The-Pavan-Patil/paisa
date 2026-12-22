@@ -69,13 +69,9 @@ describe("ledger server actions: input validation (audit H4 + H5)", () => {
   });
 
   describe("addCredit", () => {
-    it("rejects empty description", async () => {
-      await expect(addCredit("2026-05", 1000, "")).rejects.toThrow();
-      expect(stubs.from).not.toHaveBeenCalled();
-    });
-
-    it("rejects whitespace-only description", async () => {
-      await expect(addCredit("2026-05", 1000, "   ")).rejects.toThrow();
+    it("saves a blank or whitespace-only description as null", async () => {
+      await addCredit("2026-05", 1000, "   ");
+      expect(stubs.insert).toHaveBeenCalledWith(expect.objectContaining({ description: null }));
     });
 
     it("calls supabase.insert for valid input", async () => {
@@ -88,6 +84,18 @@ describe("ledger server actions: input validation (audit H4 + H5)", () => {
   describe("addExpense", () => {
     it("rejects non-uuid categoryId", async () => {
       await expect(addExpense("2026-05", 200, "Coffee", "not-a-uuid")).rejects.toThrow();
+      expect(stubs.from).not.toHaveBeenCalled();
+    });
+
+    it("saves a blank merchant as null", async () => {
+      await addExpense("2026-05", 200, "", "00000000-0000-0000-0000-000000000001");
+      expect(stubs.insert).toHaveBeenCalledWith(expect.objectContaining({ merchant_name: null }));
+    });
+
+    it("refuses a huge amount with a plain message", async () => {
+      await expect(addExpense("2026-05", 1e20, "x", "00000000-0000-0000-0000-000000000001")).rejects.toThrow(
+        "Amount is too large",
+      );
       expect(stubs.from).not.toHaveBeenCalled();
     });
 
@@ -111,9 +119,9 @@ describe("ledger server actions: database errors", () => {
       await expect(write()).rejects.toThrow("October 2026 is closed. Reopen it to make changes.");
     });
 
-    it(`${name} passes on any other database error`, async () => {
-      stubs[method].mockResolvedValueOnce({ data: null, error: { message: "connection lost" } });
-      await expect(write()).rejects.toThrow("connection lost");
+    it(`${name} never shows a raw database message`, async () => {
+      stubs[method].mockResolvedValueOnce({ data: null, error: { message: 'value "1e20" is out of range for type bigint' } });
+      await expect(write()).rejects.toThrow(/^Could not save\. Try again\.$/);
     });
   }
 });

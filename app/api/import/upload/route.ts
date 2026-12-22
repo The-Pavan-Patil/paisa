@@ -5,7 +5,8 @@ import { buildStagingRows } from "@/lib/domain/statementStaging";
 import type { UploadResult } from "@/lib/domain/importMessages";
 import { rupeesToPaise } from "@/lib/money";
 import { NextResponse } from "next/server";
-import { badRequest, serverError, unauthorized } from "@/lib/http/error";
+import { apiError, badRequest, serverError, unauthorized } from "@/lib/http/error";
+import { MAX_UPLOAD_BYTES, TOO_BIG_MESSAGE } from "@/lib/domain/uploadLimit";
 
 function extFromFilename(name: string): string {
   const i = name.lastIndexOf(".");
@@ -36,6 +37,10 @@ export async function POST(req: Request) {
   const file = form.get("file");
   if (!(file instanceof File)) {
     return badRequest("Missing file", { code: "missing_file" });
+  }
+
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return apiError(TOO_BIG_MESSAGE, 413, { code: "file_too_large" });
   }
 
   const filename = file.name || "statement";

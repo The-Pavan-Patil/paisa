@@ -64,9 +64,18 @@ describe("holdingInputSchema", () => {
     ["units without what they cost", { ...FUND, openingUnits: 10, openingAsOf: "2026-11-30" }, "For what you already own, enter the units, the amount invested and the date."],
     ["grams without a date", { ...GOLD, openingAsOf: null }, "For what you already own, enter the grams, the amount invested and the date."],
     ["an opening amount without a date", { ...OTHER, openingInvested: 100 }, "For what you already own, enter the amount invested and the date."],
+    ["an FD of more than 100 crore", { ...FD, principal: 1_000_000_001 }, "Amount is too large"],
+    ["a SIP of more than 100 crore", { ...FUND, sipAmount: 2e9 }, "Amount is too large"],
+    ["an opening amount of more than 100 crore", { ...OTHER, openingInvested: 2e9, openingAsOf: "2026-11-30" }, "Amount is too large"],
     ["what you own on a date to come", { ...OTHER, openingInvested: 100, openingAsOf: "2999-01-01" }, "This date is in the future."],
   ])("refuses %s", (_name, input, message) => {
     expect(problem(input)).toBe(message);
+  });
+});
+
+describe("holdingInputSchema amount bound", () => {
+  it("accepts exactly 100 crore", () => {
+    expect(problem({ ...FD, principal: 1_000_000_000 })).toBeNull();
   });
 });
 

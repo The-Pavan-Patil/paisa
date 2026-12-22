@@ -46,6 +46,18 @@ beforeEach(() => {
 });
 
 describe("POST /api/import/upload", () => {
+  it("answers 413 in JSON for a file over 4 MB, and stores nothing", async () => {
+    const { status, json } = await upload(Buffer.alloc(4 * 1024 * 1024 + 1));
+    expect(status).toBe(413);
+    expect(json.error).toEqual({ code: "file_too_large", message: "This file is over 4 MB. Export a shorter date range." });
+    expect(stubs.rpc).not.toHaveBeenCalled();
+  });
+
+  it("does not refuse a file of exactly 4 MB for its size", async () => {
+    const { status } = await upload(Buffer.alloc(4 * 1024 * 1024));
+    expect(status).not.toBe(413);
+  });
+
   // Without the owner's name, money between their own accounts would look like spending.
   it("stores nothing when the profile cannot be read", async () => {
     stubs.failing.add("profiles");

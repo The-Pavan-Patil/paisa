@@ -11,12 +11,13 @@ import {
 import { toPgMonthDate } from "@/lib/month";
 import { rupeesToPaise } from "@/lib/money";
 import { closeMonth } from "@/lib/domain/month";
-import { ledgerErrorMessage } from "@/lib/domain/monthLock";
+import { closedMonthFromError, closedMonthMessage, ledgerErrorMessage } from "@/lib/domain/monthLock";
 
+/** A refused write says which month is closed. Any other database message stays in the server, not on the form. */
 function assertSaved(error: { message: string } | null): void {
-  if (error) {
-    throw new Error(ledgerErrorMessage(error));
-  }
+  if (!error) return;
+  const month = closedMonthFromError(error);
+  throw new Error(month ? closedMonthMessage(month) : "Could not save. Try again.");
 }
 
 function firstZodMessage(err: import("zod").ZodError): string {
