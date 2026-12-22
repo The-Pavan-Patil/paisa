@@ -60,7 +60,10 @@ export async function middleware(request: NextRequest) {
   if (isProtectedPage && !user) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/login";
-    redirectUrl.searchParams.set("next", pathname);
+    // Keep the query string too, so the month someone was on survives signing in. The original
+    // query must not ride along on the sign-in page itself.
+    redirectUrl.search = "";
+    redirectUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(redirectUrl);
   }
 

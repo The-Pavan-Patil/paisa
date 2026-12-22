@@ -49,3 +49,10 @@ describe("middleware", () => {
     expect(await landsOn("/dashboard")).toBeNull();
   });
 });
+
+describe("middleware sign-in return path", () => {
+  it("keeps the query string, so the month survives signing in", async () => {
+    state.user = null;
+    expect(await landsOn("/monthly?month=2026-11")).toBe("https://paisa.test/login?next=%2Fmonthly%3Fmonth%3D2026-11");
+  });
+});
