@@ -14,6 +14,16 @@ describe("monthKeySchema", () => {
   it("rejects invalid months", () => {
     expect(monthKeySchema.safeParse("2026-13").success).toBe(false);
     expect(monthKeySchema.safeParse("26-05").success).toBe(false);
+    expect(monthKeySchema.safeParse("2026-00").success).toBe(false);
+  });
+
+  it("only accepts years 2000 to 2100", () => {
+    expect(monthKeySchema.safeParse("1999-12").success).toBe(false);
+    expect(monthKeySchema.safeParse("0000-01").success).toBe(false);
+    expect(monthKeySchema.safeParse("9999-12").success).toBe(false);
+    expect(monthKeySchema.safeParse("2101-01").success).toBe(false);
+    expect(monthKeySchema.safeParse("2000-01").success).toBe(true);
+    expect(monthKeySchema.safeParse("2100-12").success).toBe(true);
   });
 });
 

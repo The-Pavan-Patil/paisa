@@ -84,6 +84,7 @@ export function createFakePostgrest(userId = "u1") {
       eq: (column: string, value: unknown) => keep((v) => v === value)(column),
       in: (column: string, values: unknown[]) => keep((v) => values.includes(v))(column),
       gte: (column: string, value: string) => keep((v) => String(v) >= value)(column),
+      lte: (column: string, value: string) => keep((v) => String(v) <= value)(column),
       lt: (column: string, value: string) => keep((v) => String(v) < value)(column),
       /** Only `not(column, "is", null)`. */
       not: (column: string) => keep((v) => v !== null)(column),

@@ -6,7 +6,11 @@ export const monthKeySchema = z
   .refine((value) => {
     const month = Number(value.slice(5, 7));
     return month >= 1 && month <= 12;
-  }, "Invalid calendar month");
+  }, "Invalid calendar month")
+  .refine((value) => {
+    const year = Number(value.slice(0, 4));
+    return year >= 2000 && year <= 2100;
+  }, "Year must be between 2000 and 2100");
 
 export const closeMonthBodySchema = z.object({
   confirm: z.boolean().optional(),

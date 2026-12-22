@@ -9,7 +9,7 @@ import { badRequest, unauthorized } from "@/lib/http/error";
 
 const querySchema = z.object({
   kind: z.enum(["month", "year", "expenses", "investments", "credits"]),
-  month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+  month: z.string().optional(),
   year: z.coerce.number().int().min(2000).max(2100).optional(),
 });
 
@@ -35,12 +35,12 @@ export async function GET(req: Request) {
 
   const { kind, month, year } = parsed.data;
 
+  const mk = monthKeySchema.safeParse(month ?? monthKeyFromDate(new Date()));
+  if (!mk.success) {
+    return badRequest("Invalid month", { code: "invalid_month" });
+  }
+
   if (kind === "month") {
-    const m = month ?? monthKeyFromDate(new Date());
-    const mk = monthKeySchema.safeParse(m);
-    if (!mk.success) {
-      return badRequest("Invalid month", { code: "invalid_month" });
-    }
     const bundle = await loadMonthSummaryBundle(supabase, { userId: user.id, month: mk.data });
     const csv = buildCsv(
       ["section", "key", "amount_paise"],
@@ -68,8 +68,12 @@ export async function GET(req: Request) {
     const { data: expenses } = await supabase.from("expense_entries").select("*").eq("user_id", user.id).gte("month", start).lte("month", end);
     const { data: investments } = await supabase.from("investment_entries").select("*").eq("user_id", user.id).gte("month", start).lte("month", end);
     const { data: credits } = await supabase.from("additional_credit_entries").select("*").eq("user_id", user.id).gte("month", start).lte("month", end);
+    const { data: salaries } = await supabase.from("monthly_salary").select("*").eq("user_id", user.id).gte("month", start).lte("month", end);
 
     const rows: Array<Array<string | number>> = [];
+    for (const s of salaries ?? []) {
+      rows.push(["salary", s.month, s.amount_paise, ""]);
+    }
     for (const e of expenses ?? []) {
       rows.push(["expense", e.month, e.amount_paise, e.merchant_name ?? ""]);
     }
@@ -89,7 +93,7 @@ export async function GET(req: Request) {
     });
   }
 
-  const monthDate = toPgMonthDate(month ?? monthKeyFromDate(new Date()));
+  const monthDate = toPgMonthDate(mk.data);
 
   if (kind === "expenses") {
     const { data } = await supabase.from("expense_entries").select("*").eq("user_id", user.id).eq("month", monthDate);

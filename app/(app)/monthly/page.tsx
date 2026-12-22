@@ -3,6 +3,7 @@ import { loadMonthSummaryBundle } from "@/lib/queries/monthSummary";
 import { loadHoldingRows } from "@/lib/queries/holdings";
 import { loadMonthPayments } from "@/lib/queries/savedPayments";
 import { loadClosedMonths } from "@/lib/domain/monthLock";
+import { monthKeySchema } from "@/lib/validation/schemas";
 import { formatMonthLabel, monthKeyFromDate } from "@/lib/month";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -32,7 +33,8 @@ function formatInrFromPaise(paise: number) {
 
 export default async function MonthlyPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const sp = await searchParams;
-  const month = sp.month && /^\d{4}-\d{2}$/.test(sp.month) ? sp.month : monthKeyFromDate(new Date());
+  const parsedMonth = monthKeySchema.safeParse(sp.month);
+  const month = parsedMonth.success ? parsedMonth.data : monthKeyFromDate(new Date());
 
   const user = await getSessionUser();
   if (!user) {
